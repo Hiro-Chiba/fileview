@@ -154,12 +154,12 @@ follow-mode that auto-focuses the tree on the file the AI just touched.
    [AI*] mcp: read_file src/auth.rs
    ```
 
+   With follow-mode on, it also reveals and focuses that path in the tree.
+
    The label comes from the `FILEVIEW_AI_SOURCE` environment variable of the
    MCP server process, up to the first `-`. Without it the source is
    `mcp-pid-<pid>`, shown as `mcp`. Set `FILEVIEW_AI_SOURCE=claude` in the MCP
    server entry to show `claude` instead.
-
-   and, with follow-mode on, reveals and focuses that path in the tree.
 
 ### Keybindings
 

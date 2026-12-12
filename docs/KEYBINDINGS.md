@@ -64,18 +64,6 @@ active after Enter, so `n` and `N` keep moving between matches.
 
 ![Fuzzy finder, tree search, and glob filters](../assets/demo-search.gif)
 
-## Sorting
-
-| Key | Action |
-|-----|--------|
-| `S` | Cycle sort mode: Name → Size → Date → Name |
-
-- **Name**: Alphabetical order (case-insensitive)
-- **Size**: Largest files first
-- **Date**: Newest files first
-- Directories are always sorted first within each mode
-- Current sort mode is shown in status bar when not default
-
 ### Fuzzy Finder
 
 Press `Ctrl+P` to open the built-in fuzzy finder:
@@ -92,13 +80,25 @@ Press `Ctrl+P` to open the built-in fuzzy finder:
 - Workspace search runs in the background and respects local ignore files.
   Stdin selection searches only the supplied paths.
 - The same search is available from the CLI with `fv search 'ext:rs' .`.
-  See [the workspace experiment](WORKSPACE_ENGINE.md) for current limits.
+  See the [search and preview design](WORKSPACE_ENGINE.md) for current limits.
 - Start a query with `text:` to search literal, case-sensitive file contents
   using ripgrep (`rg`), for example `text:TODO`. Enter opens the matching line.
   This applies to workspace browsing, not stdin selection. Selecting a workspace
   result clears the tree filter so the target can be focused correctly.
 - Filename results are sorted by match score; content results follow scan order.
 - Hidden files follow the current visibility setting
+
+## Sorting
+
+| Key | Action |
+|-----|--------|
+| `S` | Cycle sort mode: Name → Size → Date → Name |
+
+- **Name**: Alphabetical order (case-insensitive)
+- **Size**: Largest files first
+- **Date**: Newest files first
+- Directories are always sorted first within each mode
+- Current sort mode is shown in status bar when not default
 
 ## Preview
 
@@ -117,6 +117,12 @@ are shown rendered when the preview pane is at least 80 columns wide, such as in
 fullscreen preview. Narrower panes show the raw source. Files
 with an extension FileView does not know are previewed as text when their
 content is UTF-8 text, and as a hex dump otherwise.
+
+Text previews load at most 64KiB or 256 lines per window. Existing scroll, page,
+`g`, and `G` controls continue across windows. `G` scans line counts in the
+background; `g` can cancel it. Windows opened in the middle of a file display plain
+text first, then receive background syntax colors. Expensive syntax reconstruction
+falls back to readable plain text with a reason in the title.
 
 ![Previews for images, video, archives, data, and PDF files](../assets/demo-preview.gif)
 
@@ -240,7 +246,7 @@ Press `F` to set or clear a file filter:
 | Key | Action |
 |-----|--------|
 | `.` | Toggle hidden files |
-| `F5` | Refresh |
+| `F5` | Refresh. `R` also refreshes when no files are marked |
 | `\` | Open the TODO and FIXME list for the workspace |
 | `?` | Show help |
 | `q` | Quit |
@@ -257,9 +263,3 @@ Press `F` to set or clear a file filter:
 | Drop | Copy files dropped from another app into the focused directory, or into the folder of the focused file |
 
 Set `mouse_enabled = false` in `config.toml` to turn mouse capture off.
-
-Text previews load at most 64KiB or 256 lines per window. Existing scroll, page,
-`g`, and `G` controls continue across windows. `G` scans line counts in the
-background; `g` can cancel it. Windows opened in the middle of a file display plain
-text first, then receive background syntax colors. Expensive syntax reconstruction
-falls back to readable plain text with a reason in the title.
