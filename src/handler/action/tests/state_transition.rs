@@ -633,3 +633,47 @@ fn test_start_new_dir() {
         }
     ));
 }
+
+#[test]
+fn a_failed_item_in_a_cut_paste_stays_in_the_clipboard() {
+    let temp = TempDir::new().unwrap();
+    let dest = temp.path().join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    let present = temp.path().join("present.txt");
+    let missing = temp.path().join("missing.txt");
+    std::fs::write(&present, "content").unwrap();
+
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    state.selected_paths.insert(present.clone());
+    state.selected_paths.insert(missing.clone());
+    let mut clipboard = crate::action::Clipboard::new();
+    clipboard.cut(vec![present.clone(), missing.clone()]);
+    state.clipboard = Some(clipboard);
+
+    call_handle_action!(
+        KeyAction::Paste,
+        &mut state,
+        &mut navigator,
+        &Some(dest.clone()),
+        &entries,
+        &context,
+        &mut text_preview,
+        &mut hex_preview,
+        &mut archive_preview
+    )
+    .unwrap();
+
+    assert!(dest.join("present.txt").exists());
+    assert!(state.message.as_ref().unwrap().starts_with("Moved 1 of 2"));
+    assert!(matches!(
+        state.clipboard.as_ref().unwrap().content(),
+        Some(crate::action::ClipboardContent::Cut(paths)) if paths == &vec![missing.clone()]
+    ));
+    assert!(!state.selected_paths.contains(&present));
+}
