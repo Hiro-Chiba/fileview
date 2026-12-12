@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::str::FromStr;
 
 use crate::mcp::token::estimate_tokens;
@@ -304,7 +303,8 @@ fn collect_candidate_files(
     }
 
     let mut out = BTreeSet::new();
-    let changed = git_stdout(root, &["status", "--porcelain"]).unwrap_or_default();
+    let changed = git_stdout(root, &["status", "--porcelain", crate::git::STATUS_ARGS[0]])
+        .unwrap_or_default();
     for line in changed.lines().take(50) {
         let rel = line.get(3..).unwrap_or("").trim();
         if rel.is_empty() {
@@ -415,7 +415,10 @@ fn is_code_like(path: &Path) -> bool {
 }
 
 fn append_git_diff_stat(root: &Path, out: &mut Vec<u8>) -> io::Result<()> {
-    let diff = git_stdout(root, &["diff", "--stat"])?;
+    let diff = git_stdout(
+        root,
+        &[&["diff", "--stat"][..], &crate::git::DIFF_ARGS[..]].concat(),
+    )?;
     if diff.trim().is_empty() {
         return Ok(());
     }
@@ -477,7 +480,7 @@ fn collect_error_candidates(
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> io::Result<String> {
-    let output = Command::new("git").args(args).current_dir(root).output()?;
+    let output = crate::git::command(root).args(args).output()?;
     if !output.status.success() {
         return Ok(String::new());
     }

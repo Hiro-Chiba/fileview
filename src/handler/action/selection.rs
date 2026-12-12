@@ -1,7 +1,6 @@
 //! Selection and clipboard action handlers
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::action::Clipboard;
 use crate::core::AppState;
@@ -218,9 +217,8 @@ pub fn select_by_extension(state: &mut AppState, entries: &[EntrySnapshot], inde
 }
 
 pub fn select_recent_commit(state: &mut AppState, entries: &[EntrySnapshot]) {
-    let output = Command::new("git")
+    let output = crate::git::command(&state.root)
         .args(["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])
-        .current_dir(&state.root)
         .output();
 
     let changed_files: Vec<String> = match output {

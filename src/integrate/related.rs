@@ -3,7 +3,6 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// A scored related file candidate with explainable reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,9 +151,9 @@ fn changed_paths_in_repo(target: &Path) -> HashSet<PathBuf> {
     let Some(repo_root) = target.parent() else {
         return out;
     };
-    let output = Command::new("git")
+    let output = crate::git::command(repo_root)
         .args(["status", "--porcelain"])
-        .current_dir(repo_root)
+        .args(crate::git::STATUS_ARGS)
         .output();
 
     let Ok(output) = output else {
