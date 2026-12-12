@@ -81,7 +81,11 @@ pub fn get_smart_context(
     }
 
     if include_tests && budget.remaining(total_tokens) > 100 {
-        if let Some(test_path) = find_related_test(root, &canonical) {
+        // Test files are found by name in the project, so a symlink named
+        // like a test must not lead outside the root either.
+        if let Some(test_path) = find_related_test(root, &canonical)
+            .and_then(|path| crate::mcp::security::canonical_inside_root(root, &path))
+        {
             if let Ok(test_content) = fs::read_to_string(&test_path) {
                 let test_tokens = estimate_tokens(&test_content);
                 let test_content = if test_tokens > budget.tests_reserve {
@@ -209,9 +213,10 @@ pub fn compress_context_handler(
 /// written by the project, which is not trusted, so they must not lead the
 /// reader outside the root.
 fn find_file_dependencies(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
-    let mut deps = find_import_candidates(root, file);
-    deps.retain(|dep| crate::mcp::security::is_inside_root(root, dep));
-    deps
+    find_import_candidates(root, file)
+        .iter()
+        .filter_map(|dep| crate::mcp::security::canonical_inside_root(root, dep))
+        .collect()
 }
 
 fn find_import_candidates(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
@@ -439,7 +444,7 @@ mod tests {
 
         let deps = find_file_dependencies(&root, &root.join("src/app.ts"));
 
-        assert_eq!(deps, vec![root.join("src/util.ts")]);
+        assert_eq!(deps, vec![root.join("src/util.ts").canonicalize().unwrap()]);
     }
 
     #[cfg(unix)]
@@ -466,5 +471,33 @@ mod tests {
 
         let text = serde_json::to_string(&result).unwrap();
         assert!(!text.contains("TOP-SECRET"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_test_file_linked_outside_the_root_is_not_read() {
+        let (temp, root) = project_next_to_a_secret();
+        fs::write(root.join("src/app.ts"), "export const a = 1;\n").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("secret.txt"), root.join("src/app.test.ts"))
+            .unwrap();
+
+        let result = get_smart_context(&root, "src/app.ts", None, false, true);
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("TOP-SECRET"));
+    }
+
+    #[test]
+    fn the_import_tree_does_not_show_files_outside_the_root() {
+        let (temp, root) = project_next_to_a_secret();
+        fs::write(temp.path().join("outside.ts"), "export const b = 2;").unwrap();
+        fs::write(root.join("src/app.ts"), "import b from '../../outside';\n").unwrap();
+
+        // The MCP server may hold the root in canonical form.
+        let root = root.canonicalize().unwrap();
+        let result = crate::mcp::handlers::dependency::get_import_tree(&root, "src/app.ts");
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("outside.ts"), "{text}");
     }
 }

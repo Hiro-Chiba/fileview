@@ -90,7 +90,9 @@ pub fn get_import_tree(root: &Path, path: &str) -> ToolCallResult {
     for import in &imports {
         result.push_str(&format!("  {}\n", import));
 
-        if let Some(resolved) = resolve_import(root, &canonical, import, ext) {
+        if let Some(resolved) = resolve_import(root, &canonical, import, ext)
+            .filter(|resolved| crate::mcp::security::is_inside_root(root, resolved))
+        {
             let rel_path = resolved
                 .strip_prefix(root)
                 .unwrap_or(&resolved)
