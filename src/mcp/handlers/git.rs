@@ -171,7 +171,7 @@ pub fn stage_files(root: &Path, paths: &[&str]) -> ToolCallResult {
         a
     };
 
-    let output = crate::git::command(root).args(&args).output();
+    let output = crate::git::trusted_command(root).args(&args).output();
 
     match output {
         Ok(o) if o.status.success() => {
@@ -195,7 +195,7 @@ pub fn create_commit(root: &Path, message: &str) -> ToolCallResult {
         return error_result("Commit message cannot be empty");
     }
 
-    let output = crate::git::command(root)
+    let output = crate::git::trusted_command(root)
         .args(["commit", "-m", message])
         .output();
 

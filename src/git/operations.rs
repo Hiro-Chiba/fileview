@@ -25,7 +25,7 @@ pub fn stage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let output = super::command(repo_root)
+    let output = super::trusted_command(repo_root)
         .args(["add", "--"])
         .arg(relative)
         .current_dir(repo_root)
@@ -44,7 +44,7 @@ pub fn unstage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let output = super::command(repo_root)
+    let output = super::trusted_command(repo_root)
         .args(["reset", "HEAD", "--"])
         .arg(relative)
         .current_dir(repo_root)

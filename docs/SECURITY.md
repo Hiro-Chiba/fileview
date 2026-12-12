@@ -23,7 +23,14 @@ filters and signing programs set in the repository's own config. It does not
 look inside submodules for uncommitted changes, because that would run git with
 the submodule's config, and it runs `diff` and `log` with `--no-ext-diff` and
 `--no-textconv`. Filters set in your global config, such as Git LFS, still
-apply. Git hooks are not run by these commands, but they do run
+apply. If the repository's config cannot be read, or names a filter in a way
+that cannot be overridden, fileview shows no Git information for it.
+
+Staging a file in fileview, and the MCP server's `stage_files` and
+`create_commit`, are actions you ask for, so they keep the repository's
+filters and signing programs. Tools such as Git LFS, git-crypt, and
+per-repository commit signing need them. Only stage or commit in
+repositories you trust. Git hooks are not run by these commands, but they do run
 for the MCP server's `create_commit`, as described below.
 
 ## Lua Plugins
