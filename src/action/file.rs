@@ -321,10 +321,13 @@ fn copy_file_exclusive(src: &Path, dest: &Path) -> anyhow::Result<()> {
 /// others and a read-only source folder cannot block its own copy or the
 /// cleanup after a failure.
 fn create_private_dir(dest: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dest)
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dest)
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(dest)
 }
 
 /// Every folder below `dest` is new and private to us, so its files can be
