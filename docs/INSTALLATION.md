@@ -50,7 +50,7 @@ in a directory on your `PATH`.
 
 ## Install with Cargo
 
-If you already have Rust 1.90 or newer:
+If you already have Rust 1.91 or newer:
 
 ```sh
 cargo install fileview --locked

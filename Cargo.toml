@@ -2,7 +2,7 @@
 name = "fileview"
 version = "3.1.2"
 edition = "2021"
-rust-version = "1.90.0"  # MSRV - Minimum Supported Rust Version
+rust-version = "1.91.0"  # MSRV - Minimum Supported Rust Version
 description = "A fast, keyboard-driven TUI file browser with previews and git"
 authors = ["Hiro-Chiba"]
 license = "MIT"
@@ -67,8 +67,8 @@ resvg = { version = "0.50", default-features = false, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 ratatui-image = { version = "11.0.2", default-features = false, features = ["crossterm"] }
 nucleo-matcher = "0.3"
-notify = "8.2"
-notify-debouncer-mini = "0.7"
+notify = "9.0"
+notify-debouncer-mini = "0.8"
 zip = { version = "9.0", optional = true }
 tar = { version = "0.4", optional = true }
 flate2 = { version = "1.1", optional = true }
