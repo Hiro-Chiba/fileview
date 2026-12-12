@@ -1,4 +1,4 @@
-//! Edge Case Tests (Phase 13.4)
+//! Edge Case Tests
 
 use tempfile::TempDir;
 

@@ -422,7 +422,6 @@ fn handle_browse_mode(state: &AppState, key: KeyEvent) -> KeyAction {
 
         KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::NewTab,
         KeyCode::Char('w') if key.modifiers.contains(KeyModifiers::CONTROL) => KeyAction::CloseTab,
-        // Note: gt/gT (vim-style) requires two keystrokes, simplified to Tab for demo
         KeyCode::Char('t') if key.modifiers.contains(KeyModifiers::ALT) => KeyAction::NextTab,
         KeyCode::Char('T') if key.modifiers.contains(KeyModifiers::ALT) => KeyAction::PrevTab,
 
