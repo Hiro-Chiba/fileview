@@ -1,44 +1,68 @@
 # Dependabot configuration for fileview
-# See: https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# See: https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 
 version: 2
 updates:
-  # Rust dependencies (Cargo)
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "monthly"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    # A new release is proposed only after it has been public for 7 days.
+    # Security updates are not delayed.
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     commit-message:
       prefix: "chore(deps)"
     labels:
       - "dependencies"
       - "rust"
-    reviewers:
+    assignees:
       - "Hiro-Chiba"
-    # Group minor and patch updates together
     groups:
-      rust-minor-patch:
-        patterns:
-          - "*"
+      cargo-minor-and-patch:
+        applies-to: version-updates
         update-types:
           - "minor"
           - "patch"
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
-  # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
       time: "09:00"
       timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci(deps)"
     labels:
       - "dependencies"
       - "github-actions"
-    reviewers:
+    assignees:
+      - "Hiro-Chiba"
+
+  # Keeps the Rust version in rust-toolchain.toml current. The MSRV in
+  # Cargo.toml is raised by hand only when a dependency needs it.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+      time: "09:00"
+      timezone: "Asia/Tokyo"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(toolchain)"
+    labels:
+      - "dependencies"
+      - "rust"
+    assignees:
       - "Hiro-Chiba"
