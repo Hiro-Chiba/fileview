@@ -95,7 +95,16 @@ pub fn handle_action(
     // A failed file operation, such as creating a name that already exists,
     // used to propagate out of the event loop and quit the whole app. Showing
     // the error keeps the session, and leaving the confirm dialog stops the
-    // same failing action from being one keypress away.
+    // same failing action from being one keypress away. Other errors still
+    // propagate, so a failed --pick output exits with an error code and an
+    // internal tree failure does not continue with a half-updated state.
+    let is_file_operation = matches!(
+        action,
+        KeyAction::Paste
+            | KeyAction::ExecuteDelete
+            | KeyAction::ConfirmInput { .. }
+            | KeyAction::ExecuteBulkRename { .. }
+    );
     match dispatch_action(
         action,
         state,
@@ -112,6 +121,7 @@ pub fn handle_action(
         image_picker,
     ) {
         Ok(result) => Ok(result),
+        Err(error) if !is_file_operation => Err(error),
         Err(error) => {
             state.set_message(format!("Failed: {error:#}"));
             if matches!(state.mode, ViewMode::Confirm { .. }) {
