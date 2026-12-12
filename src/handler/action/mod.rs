@@ -92,6 +92,59 @@ pub fn handle_action(
     custom_preview: &mut Option<CustomPreview>,
     image_picker: &mut Option<Picker>,
 ) -> anyhow::Result<ActionResult> {
+    // A failed file operation, such as creating a name that already exists,
+    // used to propagate out of the event loop and quit the whole app. Showing
+    // the error keeps the session, and leaving the confirm dialog stops the
+    // same failing action from being one keypress away. Other errors still
+    // propagate, so a failed --pick output exits with an error code and an
+    // internal tree failure does not continue with a half-updated state.
+    let is_file_operation = matches!(
+        action,
+        KeyAction::Paste | KeyAction::ExecuteDelete | KeyAction::ConfirmInput { .. }
+    );
+    match dispatch_action(
+        action,
+        state,
+        navigator,
+        focused_path,
+        entries,
+        context,
+        text_preview,
+        hex_preview,
+        archive_preview,
+        pdf_preview,
+        diff_preview,
+        custom_preview,
+        image_picker,
+    ) {
+        Ok(result) => Ok(result),
+        Err(error) if !is_file_operation => Err(error),
+        Err(error) => {
+            state.set_message(format!("Failed: {error:#}"));
+            if matches!(state.mode, ViewMode::Confirm { .. }) {
+                state.mode = ViewMode::Browse;
+            }
+            Ok(ActionResult::Continue)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dispatch_action(
+    action: KeyAction,
+    state: &mut AppState,
+    navigator: &mut TreeNavigator,
+    focused_path: &Option<PathBuf>,
+    entries: &[EntrySnapshot],
+    context: &ActionContext,
+    text_preview: &mut Option<TextPreview>,
+    hex_preview: &mut Option<HexPreview>,
+    archive_preview: &mut Option<ArchivePreview>,
+    pdf_preview: &mut Option<PdfPreview>,
+    diff_preview: &mut Option<DiffPreview>,
+    custom_preview: &mut Option<CustomPreview>,
+    image_picker: &mut Option<Picker>,
+) -> anyhow::Result<ActionResult> {
     if state.stdin_mode {
         let is_crud_action = matches!(
             action,
