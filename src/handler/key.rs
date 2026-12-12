@@ -610,11 +610,17 @@ pub fn update_input_buffer(key: KeyEvent, buffer: &str, cursor: usize) -> Option
 }
 
 pub fn create_delete_targets(state: &AppState, focused_path: Option<&PathBuf>) -> Vec<PathBuf> {
-    if state.selected_paths.is_empty() {
+    let targets: Vec<PathBuf> = if state.selected_paths.is_empty() {
         focused_path.map(|p| vec![p.clone()]).unwrap_or_default()
     } else {
         state.selected_paths.iter().cloned().collect()
-    }
+    };
+    // The root is a visible row, but trashing it would remove the whole
+    // folder fileview was opened on and leave the tree pointing nowhere.
+    targets
+        .into_iter()
+        .filter(|path| *path != state.root)
+        .collect()
 }
 
 fn handle_bookmark_set_mode(key: KeyEvent) -> KeyAction {

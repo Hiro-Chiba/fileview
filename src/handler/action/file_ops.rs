@@ -91,7 +91,11 @@ pub fn handle(
         }
         KeyAction::ConfirmDelete => {
             let targets = create_delete_targets(state, focused_path.as_ref());
-            if !targets.is_empty() {
+            if targets.is_empty() {
+                if focused_path.as_ref() == Some(&state.root) {
+                    state.set_message("Cannot delete the folder fileview was opened on");
+                }
+            } else {
                 state.mode = ViewMode::Confirm {
                     action: PendingAction::Delete { targets },
                 };
@@ -127,7 +131,11 @@ pub fn handle(
             }
         }
         KeyAction::StartRename => {
-            if let Some(path) = focused_path {
+            if focused_path.as_ref() == Some(&state.root) {
+                // Renaming the root would leave the tree pointing at a path
+                // that no longer exists.
+                state.set_message("Cannot rename the folder fileview was opened on");
+            } else if let Some(path) = focused_path {
                 let name = get_filename_str(Some(path));
                 state.mode = ViewMode::Input {
                     purpose: InputPurpose::Rename {
