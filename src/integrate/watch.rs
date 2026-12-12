@@ -7,6 +7,7 @@
 //! patch. If the file moved underneath, the watch returns and the agent
 //! refreshes its read instead of overwriting fresh edits.
 
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -46,9 +47,9 @@ pub fn watch_until_change(
         }
     }
 
-    // Taken before the watch starts, so anything that happened earlier has
-    // a status change time before it.
-    let started = SystemTime::now();
+    // Taken before the watch starts, so a late report of earlier activity
+    // finds the path exactly as recorded here.
+    let before = snapshot(paths);
     let started_at = Instant::now();
     let (tx, rx) = channel();
     let mut debouncer = new_debouncer(Duration::from_millis(100), move |res| {
@@ -90,15 +91,15 @@ pub fn watch_until_change(
         match recv_result {
             Ok(Ok(DebouncedEventBatch::Events(events))) => {
                 // FSEvents can deliver the creation of a file well after the
-                // drain window above. Such an event says nothing changed
-                // since the watch started, so keep waiting. The check only
-                // runs early on, because timestamps can be coarse or come
-                // from another clock, and a later event is always real.
+                // drain window above. Such an event finds the path exactly as
+                // it was before the watch started, so keep waiting. The check
+                // only runs early on, because a later event is always real,
+                // and coarse timestamps could hide a quick same-size edit.
                 let replay_possible = started_at.elapsed() < REPLAY_WINDOW;
                 let mut changed: Vec<PathBuf> = events
                     .into_iter()
                     .map(|e| e.path)
-                    .filter(|path| !(replay_possible && changed_before(path, started)))
+                    .filter(|path| !(replay_possible && unchanged_since(&before, path)))
                     .collect();
                 if changed.is_empty() {
                     continue;
@@ -124,28 +125,65 @@ pub fn watch_until_change(
 /// earlier activity. Observed delays on macOS are around 300 ms.
 const REPLAY_WINDOW: Duration = Duration::from_secs(1);
 
-/// Whether `path` still exists and its status last changed before `time`.
-/// Writes, renames, and permission changes all update the status change
-/// time, so a path that passes this check was not touched since `time`.
-// The modification time would miss a file renamed into place, which keeps
-// the modification time of its source.
-/// For a symlink, both the link and the file it points to must be unchanged.
-#[cfg(unix)]
-fn changed_before(path: &Path, time: SystemTime) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let before = |meta: std::fs::Metadata| {
-        let ctime = std::time::UNIX_EPOCH
-            + Duration::new(meta.ctime().max(0) as u64, meta.ctime_nsec() as u32);
-        ctime < time
-    };
-    path.symlink_metadata().is_ok_and(before) && path.metadata().is_ok_and(before)
+/// What is compared to tell a replayed event from a real change. For a
+/// symlink, both the link and the file it points to are recorded.
+type Fingerprint = (Option<FileState>, Option<FileState>);
+
+#[derive(Debug, PartialEq, Eq)]
+struct FileState {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    ctime: (i64, i64),
 }
 
-/// Windows does not replay events from before the watch, and has no status
-/// change time, so every event counts.
-#[cfg(not(unix))]
-fn changed_before(_path: &Path, _time: SystemTime) -> bool {
-    false
+fn file_state(meta: std::fs::Metadata) -> FileState {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    FileState {
+        len: meta.len(),
+        modified: meta.modified().ok(),
+        #[cfg(unix)]
+        inode: meta.ino(),
+        #[cfg(unix)]
+        ctime: (meta.ctime(), meta.ctime_nsec()),
+    }
+}
+
+fn fingerprint(path: &Path) -> Fingerprint {
+    (
+        path.symlink_metadata().ok().map(file_state),
+        path.metadata().ok().map(file_state),
+    )
+}
+
+/// Records the watched paths and the direct entries of watched folders.
+// Deeper entries of a recursive watch are not recorded, so that starting a
+// watch on a large tree stays cheap. Events for them always count.
+fn snapshot(paths: &[PathBuf]) -> HashMap<PathBuf, Fingerprint> {
+    let mut states = HashMap::new();
+    for path in paths {
+        states.insert(path.clone(), fingerprint(path));
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                let child = entry.path();
+                states.insert(child.clone(), fingerprint(&child));
+            }
+        }
+    }
+    states
+}
+
+/// Whether `path` existed when the watch started and still looks the same.
+/// A path that did not exist then, such as a file renamed into a watched
+/// folder, never counts as unchanged.
+fn unchanged_since(before: &HashMap<PathBuf, Fingerprint>, path: &Path) -> bool {
+    before.get(path).is_some_and(|recorded| {
+        let existed = recorded.0.is_some();
+        existed && *recorded == fingerprint(path)
+    })
 }
 
 /// Convenience wrapper for the common single-path case.
@@ -227,6 +265,18 @@ mod tests {
             matches!(outcome, WatchOutcome::Changed(_)),
             "got {outcome:?}"
         );
+    }
+
+    #[test]
+    fn a_folder_with_a_file_created_just_before_the_watch_returns_timeout() {
+        let tmp = TempDir::new().unwrap();
+        let folder = tmp.path().join("watched");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("new.txt"), "new\n").unwrap();
+
+        let outcome = watch_until_change(&[folder], Some(Duration::from_millis(800))).unwrap();
+
+        assert_eq!(outcome, WatchOutcome::Timeout);
     }
 
     #[test]
