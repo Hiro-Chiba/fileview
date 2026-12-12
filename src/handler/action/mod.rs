@@ -100,10 +100,7 @@ pub fn handle_action(
     // internal tree failure does not continue with a half-updated state.
     let is_file_operation = matches!(
         action,
-        KeyAction::Paste
-            | KeyAction::ExecuteDelete
-            | KeyAction::ConfirmInput { .. }
-            | KeyAction::ExecuteBulkRename { .. }
+        KeyAction::Paste | KeyAction::ExecuteDelete | KeyAction::ConfirmInput { .. }
     );
     match dispatch_action(
         action,
