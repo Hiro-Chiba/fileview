@@ -65,8 +65,7 @@ pub fn output_paths(paths: &[PathBuf], format: OutputFormat) -> io::Result<()> {
             }
         }
         OutputFormat::Json => {
-            let json_paths: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
-            writeln!(handle, "{}", serde_json_mini(&json_paths))?;
+            writeln!(handle, "{}", json_array(paths))?;
         }
     }
 
@@ -156,22 +155,14 @@ pub fn output_paths_claude_format(paths: &[PathBuf]) -> io::Result<()> {
     Ok(())
 }
 
-/// Minimal JSON array serialization (no serde dependency)
-fn serde_json_mini(paths: &[String]) -> String {
-    let escaped: Vec<String> = paths
+/// A JSON array of the paths. A path that is not valid UTF-8 is written
+/// with replacement characters, as `--pick` prints it in the other formats.
+fn json_array(paths: &[PathBuf]) -> String {
+    let strings: Vec<String> = paths
         .iter()
-        .map(|p| {
-            let escaped = p
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\r', "\\r")
-                .replace('\t', "\\t");
-            format!("\"{}\"", escaped)
-        })
+        .map(|p| p.to_string_lossy().into_owned())
         .collect();
-
-    format!("[{}]", escaped.join(","))
+    serde_json::to_string(&strings).expect("a list of strings always serializes")
 }
 
 #[derive(Debug)]
@@ -205,17 +196,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_json_escape() {
+    fn json_output_stays_valid_for_any_character_in_a_name() {
         let paths = vec![
-            String::from("/path/to/file"),
-            String::from("/path/with\"quote"),
-            String::from("/path/with\\backslash"),
+            PathBuf::from("/path/with\"quote"),
+            PathBuf::from("/path/with\\backslash"),
+            PathBuf::from("/path/with\nnewline"),
+            PathBuf::from("/path/with\u{1b}[31mescape\u{7}"),
         ];
-        let json = serde_json_mini(&paths);
-        assert!(json.starts_with('['));
-        assert!(json.ends_with(']'));
-        assert!(json.contains("\\\""));
-        assert!(json.contains("\\\\"));
+
+        let json = json_array(&paths);
+
+        let parsed: Vec<String> = serde_json::from_str(&json).unwrap();
+        let expected: Vec<String> = paths.iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(parsed, expected);
+        assert!(!json.contains('\u{1b}'));
     }
 
     #[test]
