@@ -777,7 +777,8 @@ KEYBINDINGS:
     n           Next search result
     Ctrl+P      Fuzzy finder
     .           Toggle hidden files
-    R/F5        Refresh
+    R           Bulk rename marked files, or refresh when none are marked
+    F5          Refresh
     o           Open preview
     P           Toggle quick preview panel
     c           Copy path to system clipboard
