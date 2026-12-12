@@ -74,11 +74,7 @@ pub fn copy_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
     }
 
     let dest = get_unique_path(&dest_dir.join(file_name));
-    if src.is_dir() {
-        copy_dir_recursive(src, &dest)?;
-    } else {
-        std::fs::copy(src, &dest)?;
-    }
+    copy_new(src, &dest)?;
     Ok(dest)
 }
 
@@ -117,20 +113,7 @@ pub fn move_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
-    let copied = if src.is_dir() {
-        copy_dir_recursive(src, dest)
-    } else {
-        std::fs::copy(src, dest).map(|_| ()).map_err(Into::into)
-    };
-    if let Err(error) = copied {
-        // dest was a fresh unique path, so only our partial copy is removed.
-        let _ = if dest.is_dir() {
-            std::fs::remove_dir_all(dest)
-        } else {
-            std::fs::remove_file(dest)
-        };
-        return Err(error);
-    }
+    copy_new(src, dest)?;
     if src.is_dir() {
         std::fs::remove_dir_all(src)?;
     } else {
@@ -174,19 +157,64 @@ fn get_unique_path(path: &Path) -> PathBuf {
     parent.join(format!("{}_{}{}", stem, timestamp, ext))
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(dest)?;
+/// Copies `src` to `dest`, which must not exist yet, and removes the partial
+/// copy if anything fails.
+// dest is created exclusively, so a file or folder that appears at the same
+// path after get_unique_path checked it makes the copy fail instead of being
+// overwritten, and the cleanup can only ever remove what this call created.
+fn copy_new(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    if src.is_dir() {
+        create_private_dir(dest)?;
+        let copied = copy_dir_contents(src, dest);
+        if copied.is_err() {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        copied
+    } else {
+        reserve_file(dest)?;
+        let copied = std::fs::copy(src, dest).map(|_| ()).map_err(Into::into);
+        if copied.is_err() {
+            let _ = std::fs::remove_file(dest);
+        }
+        copied
+    }
+}
+
+/// Claims the name with create_new before fs::copy writes to it. fs::copy
+/// stays because it keeps permissions and uses fast clones on APFS.
+fn reserve_file(dest: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map(drop)
+}
+
+/// Folders start private and get the source's permissions once their
+/// contents are copied, so a private folder is never briefly readable by
+/// others, and a read-only source folder does not block its own copy.
+fn create_private_dir(dest: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dest)
+}
+
+fn copy_dir_contents(src: &Path, dest: &Path) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let src_path = entry.path();
         let dest_path = dest.join(entry.file_name());
 
         if entry.file_type()?.is_dir() {
-            copy_dir_recursive(&src_path, &dest_path)?;
+            create_private_dir(&dest_path)?;
+            copy_dir_contents(&src_path, &dest_path)?;
         } else {
+            reserve_file(&dest_path)?;
             std::fs::copy(&src_path, &dest_path)?;
         }
     }
+    std::fs::set_permissions(dest, std::fs::metadata(src)?.permissions())?;
     Ok(())
 }
 
@@ -369,6 +397,29 @@ mod tests {
         let temp = TempDir::new().unwrap();
         assert!(create_file(temp.path(), "../evil.txt").is_err());
         assert!(create_dir(temp.path(), "../evil_dir").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_private_folder_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let private = temp.path().join("private");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("secret.txt"), "secret").unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+
+        let copy = copy_to(&private, &dest).unwrap();
+
+        let mode = fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        assert_eq!(
+            fs::read_to_string(copy.join("secret.txt")).unwrap(),
+            "secret"
+        );
     }
 
     #[test]
