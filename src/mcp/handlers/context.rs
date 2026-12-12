@@ -500,4 +500,24 @@ mod tests {
         let text = serde_json::to_string(&result).unwrap();
         assert!(!text.contains("outside.ts"), "{text}");
     }
+
+    #[test]
+    fn the_dependency_graph_merges_paths_to_the_same_file() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::create_dir(root.join("lib")).unwrap();
+        fs::write(root.join("src/a.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "import a from './a';\nimport b from '../lib/b';\n",
+        )
+        .unwrap();
+        fs::write(root.join("lib/b.ts"), "import a from '../src/a';\n").unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let result =
+            crate::mcp::handlers::dependency::get_dependency_graph(&root, "src/app.ts", Some(3));
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(text.contains("Nodes: 3"), "{text}");
+    }
 }
