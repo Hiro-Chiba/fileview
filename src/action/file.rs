@@ -74,11 +74,7 @@ pub fn copy_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
     }
 
     let dest = get_unique_path(&dest_dir.join(file_name));
-    if src.is_dir() {
-        copy_dir_recursive(src, &dest)?;
-    } else {
-        std::fs::copy(src, &dest)?;
-    }
+    copy_new(src, &dest)?;
     Ok(dest)
 }
 
@@ -88,10 +84,97 @@ pub fn move_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
     let file_name = src
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Cannot move '{}': no filename", src.display()))?;
+    // A cut item may have been removed or renamed outside fileview since.
+    src.symlink_metadata()
+        .map_err(|e| anyhow::anyhow!("Cannot move '{}': {}", src.display(), e))?;
+    let destination_dir = dest_dir.canonicalize()?;
+    // Pasting back into the same folder would otherwise rename the item to
+    // name_1, because the item itself already holds the name.
+    if src.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&destination_dir) {
+        return Ok(src.to_path_buf());
+    }
+    if is_real_dir(src) && destination_dir.starts_with(src.canonicalize()?) {
+        anyhow::bail!("Cannot move directory '{}' into itself", src.display());
+    }
+
     let dest = get_unique_path(&dest_dir.join(file_name));
-    std::fs::rename(src, &dest)
-        .map_err(|e| anyhow::anyhow!("Failed to move '{}': {}", src.display(), e))?;
-    Ok(dest)
+    match std::fs::rename(src, &dest) {
+        Ok(()) => Ok(dest),
+        // rename cannot cross filesystems, such as a move onto a USB drive,
+        // so copy first and remove the original only after the copy is done.
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            move_across_devices(src, &dest)
+                .map_err(|e| anyhow::anyhow!("Failed to move '{}': {}", src.display(), e))?;
+            Ok(dest)
+        }
+        Err(error) => Err(anyhow::anyhow!(
+            "Failed to move '{}': {}",
+            src.display(),
+            error
+        )),
+    }
+}
+
+fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    copy_new(src, dest)?;
+    if is_real_dir(src) {
+        // Entries inside a read-only folder cannot be unlinked, so the owner
+        // gets write access first. The folder is about to be removed anyway.
+        make_tree_writable(src);
+        // remove_dir_all stops at the first entry it cannot delete, so the
+        // original may be partly gone. The full copy is the only complete
+        // version, so it stays and the message says where it is.
+        std::fs::remove_dir_all(src).map_err(|e| {
+            anyhow::anyhow!(
+                "Copied to '{}', but could not fully remove the original: {}",
+                dest.display(),
+                e
+            )
+        })?;
+    } else if let Err(error) = std::fs::remove_file(src) {
+        // The original is untouched, so removing the copy leaves nothing
+        // behind and a retry does not create name_1.
+        let _ = std::fs::remove_file(dest);
+        anyhow::bail!("Could not remove the original: {}", error);
+    }
+    Ok(())
+}
+
+/// Gives the owner write access to every real folder in the tree, from the
+/// top down, so that its entries can be removed.
+fn make_tree_writable(root: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            if let Ok(meta) = dir.symlink_metadata() {
+                let mode = meta.permissions().mode();
+                if mode & 0o700 != 0o700 {
+                    let _ = std::fs::set_permissions(
+                        &dir,
+                        std::fs::Permissions::from_mode(mode | 0o700),
+                    );
+                }
+            }
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                pending.extend(
+                    entries
+                        .flatten()
+                        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+                        .map(|entry| entry.path()),
+                );
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = root;
+}
+
+/// is_dir() follows symlinks, so a link to a folder would be treated as the
+/// folder itself.
+fn is_real_dir(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.is_dir())
 }
 
 /// Appends _1, _2, etc. when the path already exists.
@@ -129,18 +212,112 @@ fn get_unique_path(path: &Path) -> PathBuf {
     parent.join(format!("{}_{}{}", stem, timestamp, ext))
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(dest)?;
+/// Copies `src` to `dest`, which must not exist yet, and removes the partial
+/// copy if anything fails.
+// Nothing is ever written to a path that existed before this call, so a file
+// or folder that appears at dest after get_unique_path checked it is never
+// overwritten, and the cleanup only removes what this call created.
+fn copy_new(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    if src.is_dir() {
+        create_private_dir(dest)?;
+        let mut folders = Vec::new();
+        let copied = copy_dir_contents(src, dest, &mut folders)
+            .and_then(|()| apply_folder_permissions(src, dest, &folders));
+        if let Err(error) = copied {
+            // Folders that already got a read-only mode would block removal.
+            make_tree_writable(dest);
+            if std::fs::remove_dir_all(dest).is_err() {
+                anyhow::bail!("{}. A partial copy was left at '{}'", error, dest.display());
+            }
+            return Err(error);
+        }
+        Ok(())
+    } else {
+        copy_file_exclusive(src, dest)
+    }
+}
+
+/// Copies a file inside a new private folder next to `dest` and then links
+/// it into place, which fails instead of replacing anything that exists.
+// Reserving dest with create_new before fs::copy would also be exclusive,
+// but fs::copy then finds an existing file and skips the instant copy on
+// write clone that APFS offers, so every copy became a full byte copy. A
+// temporary file checked only by name could be swapped for a symlink before
+// fs::copy writes to it, so the copy happens in a 0700 folder that this call
+// created and nobody else can write to.
+fn copy_file_exclusive(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    let staging = (0..)
+        .map(|n| parent.join(format!(".fv-copy-{}-{n}", std::process::id())))
+        .find_map(|path| match create_private_dir(&path) {
+            Ok(()) => Some(Ok(path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(error) => Some(Err(error)),
+        })
+        .expect("an unused staging folder name exists")?;
+    let temp = staging.join("file");
+    let placed = std::fs::copy(src, &temp).and_then(|_| {
+        match std::fs::hard_link(&temp, dest) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+            // Some filesystems, such as FAT on USB drives, cannot hard link.
+            // The final check and rename there are not atomic.
+            Err(_) if dest.symlink_metadata().is_ok() => {
+                Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            }
+            Err(_) => std::fs::rename(&temp, dest),
+        }
+    });
+    let _ = std::fs::remove_dir_all(&staging);
+    placed.map_err(|e| anyhow::anyhow!("Cannot create '{}': {}", dest.display(), e))
+}
+
+/// Folders start private and get the source's permissions only after the
+/// whole tree is copied, so a private folder is never briefly readable by
+/// others and a read-only source folder cannot block its own copy or the
+/// cleanup after a failure.
+fn create_private_dir(dest: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dest)
+}
+
+/// Every folder below `dest` is new and private to us, so its files can be
+/// written with plain fs::copy, which keeps APFS clones.
+fn copy_dir_contents(
+    src: &Path,
+    dest: &Path,
+    folders: &mut Vec<(PathBuf, PathBuf)>,
+) -> anyhow::Result<()> {
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
         let src_path = entry.path();
         let dest_path = dest.join(entry.file_name());
 
         if entry.file_type()?.is_dir() {
-            copy_dir_recursive(&src_path, &dest_path)?;
+            create_private_dir(&dest_path)?;
+            copy_dir_contents(&src_path, &dest_path, folders)?;
+            folders.push((src_path, dest_path));
         } else {
             std::fs::copy(&src_path, &dest_path)?;
         }
+    }
+    Ok(())
+}
+
+/// Folders were pushed after their contents, so this sets children before
+/// their parents and a read-only parent never blocks a child.
+fn apply_folder_permissions(
+    src: &Path,
+    dest: &Path,
+    folders: &[(PathBuf, PathBuf)],
+) -> anyhow::Result<()> {
+    for (from, to) in folders
+        .iter()
+        .chain(std::iter::once(&(src.to_path_buf(), dest.to_path_buf())))
+    {
+        std::fs::set_permissions(to, std::fs::metadata(from)?.permissions())?;
     }
     Ok(())
 }
@@ -324,6 +501,194 @@ mod tests {
         let temp = TempDir::new().unwrap();
         assert!(create_file(temp.path(), "../evil.txt").is_err());
         assert!(create_dir(temp.path(), "../evil_dir").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_private_folder_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let private = temp.path().join("private");
+        fs::create_dir(&private).unwrap();
+        fs::write(private.join("secret.txt"), "secret").unwrap();
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+
+        let copy = copy_to(&private, &dest).unwrap();
+
+        let mode = fs::metadata(&copy).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        assert_eq!(
+            fs::read_to_string(copy.join("secret.txt")).unwrap(),
+            "secret"
+        );
+    }
+
+    #[test]
+    fn copying_never_replaces_a_file_that_already_exists() {
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("src.txt");
+        let dest = temp.path().join("dest.txt");
+        fs::write(&src, "new").unwrap();
+        fs::write(&dest, "existing").unwrap();
+
+        assert!(copy_new(&src, &dest).is_err());
+
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "existing");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_folder_copy_leaves_nothing_behind_even_with_read_only_folders() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("project");
+        fs::create_dir_all(src.join("read_only")).unwrap();
+        fs::write(src.join("read_only/file.txt"), "content").unwrap();
+        fs::set_permissions(src.join("read_only"), fs::Permissions::from_mode(0o555)).unwrap();
+        fs::write(src.join("unreadable.bin"), "secret").unwrap();
+        fs::set_permissions(
+            src.join("unreadable.bin"),
+            fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+
+        let result = copy_to(&src, &dest);
+
+        fs::set_permissions(src.join("read_only"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(
+            src.join("unreadable.bin"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_read_only_folder_ends_up_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("project");
+        fs::create_dir_all(src.join("read_only")).unwrap();
+        fs::write(src.join("read_only/file.txt"), "content").unwrap();
+        fs::set_permissions(src.join("read_only"), fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+
+        let copy = copy_to(&src, &dest).unwrap();
+
+        let mode = fs::metadata(copy.join("read_only"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        fs::set_permissions(src.join("read_only"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(copy.join("read_only"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(mode, 0o555);
+        assert_eq!(
+            fs::read_to_string(copy.join("read_only/file.txt")).unwrap(),
+            "content"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_folder_can_be_moved_into_that_folder() {
+        let temp = TempDir::new().unwrap();
+        let data = temp.path().join("data");
+        fs::create_dir_all(data.join("sub")).unwrap();
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+
+        let moved = move_to(&link, &data.join("sub")).unwrap();
+
+        assert!(moved.symlink_metadata().unwrap().file_type().is_symlink());
+        assert!(link.symlink_metadata().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_move_removes_a_folder_with_read_only_subfolders() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("project");
+        fs::create_dir_all(src.join("vendor")).unwrap();
+        fs::write(src.join("vendor/lib.rs"), "code").unwrap();
+        fs::set_permissions(src.join("vendor"), fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("moved");
+
+        move_across_devices(&src, &dest).unwrap();
+
+        assert!(src.symlink_metadata().is_err());
+        assert_eq!(
+            fs::read_to_string(dest.join("vendor/lib.rs")).unwrap(),
+            "code"
+        );
+        fs::set_permissions(dest.join("vendor"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_move_that_cannot_remove_the_original_file_leaves_no_copy() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let src = locked.join("photo.jpg");
+        fs::write(&src, "pixels").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("photo.jpg");
+
+        let result = move_across_devices(&src, &dest);
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert!(src.exists());
+        assert!(dest.symlink_metadata().is_err());
+    }
+
+    #[test]
+    fn moving_a_file_that_no_longer_exists_fails() {
+        let temp = TempDir::new().unwrap();
+
+        assert!(move_to(&temp.path().join("gone.txt"), temp.path()).is_err());
+    }
+
+    #[test]
+    fn moving_into_the_folder_it_is_already_in_keeps_its_name() {
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("file.txt");
+        fs::write(&src, "content").unwrap();
+
+        let result = move_to(&src, temp.path()).unwrap();
+
+        assert_eq!(result, src);
+        assert!(src.exists());
+        assert!(!temp.path().join("file_1.txt").exists());
+    }
+
+    #[test]
+    fn moving_a_directory_into_its_own_subdirectory_is_refused() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("dir");
+        let child = dir.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let error = move_to(&dir, &child).unwrap_err();
+
+        assert!(error.to_string().contains("into itself"));
+        assert!(child.exists());
     }
 
     #[test]
