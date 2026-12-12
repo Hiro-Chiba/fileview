@@ -33,4 +33,4 @@ A release is tagged only from a commit on `main` where:
   without default features, rustdoc, and tests on Ubuntu, macOS, and Windows
 - the post-merge Security Audit passed under the policy in `.cargo/audit.toml`,
   where each ignored advisory is documented
-- the minimum supported Rust version, 1.90.0, still builds every target
+- the minimum supported Rust version, 1.91.0, still builds every target

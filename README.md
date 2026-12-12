@@ -4,7 +4,7 @@
 [![Downloads](https://img.shields.io/crates/d/fileview.svg)](https://crates.io/crates/fileview)
 [![CI](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml/badge.svg)](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![MSRV](https://img.shields.io/badge/MSRV-1.90-blue.svg)](https://www.rust-lang.org)
+[![MSRV](https://img.shields.io/badge/MSRV-1.91-blue.svg)](https://www.rust-lang.org)
 
 > Browse files, preview their contents, and search your project from the terminal.
 
@@ -21,7 +21,7 @@ keyboard or mouse navigation. No configuration is needed to get started.
 You don't need Rust. The [installation guide](docs/INSTALLATION.md) covers which
 archive to choose, how to run it, and how to add `fv` to your `PATH`.
 
-If you have Rust 1.90 or newer:
+If you have Rust 1.91 or newer:
 
 ```sh
 cargo install fileview --locked

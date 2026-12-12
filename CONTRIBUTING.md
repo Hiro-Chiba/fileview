@@ -19,13 +19,13 @@ conventions used when working on the project.
 
 ### Prerequisites
 
-- Rust 1.90.0 or newer
+- Rust 1.91.0 or newer
 - cargo
 - Git
 
 `rust-toolchain.toml` pins the Rust version that CI, releases, and local
 `cargo` commands use, so the checks below match CI without extra setup. CI
-also checks compilation with the minimum supported Rust version, 1.90.0.
+also checks compilation with the minimum supported Rust version, 1.91.0.
 
 ### Build
 

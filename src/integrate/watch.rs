@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::Duration;
 
-use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode};
+use notify_debouncer_mini::{new_debouncer, notify::RecursiveMode, DebouncedEventBatch};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchOutcome {
@@ -82,12 +82,16 @@ pub fn watch_until_change(
     };
 
     match recv_result {
-        Ok(Ok(events)) => {
+        Ok(Ok(DebouncedEventBatch::Events(events))) => {
             let mut changed: Vec<PathBuf> = events.into_iter().map(|e| e.path).collect();
             changed.sort();
             changed.dedup();
             Ok(WatchOutcome::Changed(changed))
         }
+        // Rescan means events were missed, so any watched path may have
+        // changed. Reporting all of them is safer than waiting for a change
+        // that may already have happened.
+        Ok(Ok(_)) => Ok(WatchOutcome::Changed(paths.to_vec())),
         Ok(Err(err)) => Err(io::Error::other(err.to_string())),
         Err(RecvTimeoutError::Timeout) => Ok(WatchOutcome::Timeout),
         Err(RecvTimeoutError::Disconnected) => Err(io::Error::other("watcher channel closed")),
