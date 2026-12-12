@@ -84,6 +84,9 @@ pub fn move_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
     let file_name = src
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Cannot move '{}': no filename", src.display()))?;
+    // A cut item may have been removed or renamed outside fileview since.
+    src.symlink_metadata()
+        .map_err(|e| anyhow::anyhow!("Cannot move '{}': {}", src.display(), e))?;
     let destination_dir = dest_dir.canonicalize()?;
     // Pasting back into the same folder would otherwise rename the item to
     // name_1, because the item itself already holds the name.
@@ -653,6 +656,13 @@ mod tests {
         assert!(result.is_err());
         assert!(src.exists());
         assert!(dest.symlink_metadata().is_err());
+    }
+
+    #[test]
+    fn moving_a_file_that_no_longer_exists_fails() {
+        let temp = TempDir::new().unwrap();
+
+        assert!(move_to(&temp.path().join("gone.txt"), temp.path()).is_err());
     }
 
     #[test]
