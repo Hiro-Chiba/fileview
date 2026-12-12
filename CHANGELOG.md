@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-12
+
+FileView 3.2.0 makes file operations safer. A failed copy, move, or delete no longer closes FileView, and partial failures, symlinks, and moves to other drives are handled. The minimum supported Rust version is now 1.91.
+
+### Fixed
+
+- A file operation that fails, such as pasting onto a name that already exists, shows the error and keeps FileView open instead of quitting.
+- When one item in a paste or delete fails, the other items still finish. The message says how many succeeded, the failed items stay in the clipboard, and the tree is reloaded.
+- The folder FileView was opened on can no longer be deleted, renamed, cut, or bulk renamed. A cut that contains the folder shown in the current tab is kept but not moved.
+- Selecting a folder together with items inside it no longer copies, moves, or deletes those items twice.
+- Pasting a cut item back into its own folder keeps its name instead of renaming it to `name_1`. Moving a folder into itself is refused, and moving a cut item that was deleted outside FileView reports an error.
+- Moving to another drive, such as a USB drive, works. The item is copied first and the original is removed only after the copy is complete. Read-only subfolders no longer leave the original half removed.
+- Copies never overwrite a file or folder that appeared at the destination in the meantime, and a failed copy leaves nothing behind. A private folder stays private while it is copied, and copies keep using fast APFS clones on macOS.
+- Symlinks are copied and moved as links instead of as the files they point to. On Windows, moving a link to another drive is refused, because creating links there needs extra privileges.
+
+### Changed
+
+- The minimum supported Rust version is 1.91, because notify 9 requires it.
+- `fv watch` reports every watched path as changed when the file watcher says events may have been missed.
+- Dependencies are updated, including notify 9, notify-debouncer-mini 0.8, resvg 0.50, and serde_json 1.0.157 for the RustSec advisories. The release binary is about 83 KB larger (6.89 MB instead of 6.81 MB on macOS ARM64).
+
 ## [3.1.2] - 2026-10-25
 
 FileView 3.1.2 fixes settings and keys that did not work, and removes features that were documented but never worked, so FileView stays a small, fast viewer. Config and theme files written for older versions still load.

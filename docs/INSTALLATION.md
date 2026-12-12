@@ -73,7 +73,7 @@ cargo install fileview --locked --no-default-features --features ai,clipboard,lu
 ```
 
 Without `svg`, SVG files are previewed as XML source instead of an image, and the
-binary is about 400 KB smaller.
+binary is about 450 KB smaller.
 
 For a build that favors speed over binary size, use
 `cargo install fileview --locked --profile release-fast`.
