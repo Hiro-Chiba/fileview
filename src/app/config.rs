@@ -13,16 +13,6 @@ use crate::integrate::{
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionAction {
-    /// Save current selection to session file
-    Save,
-    /// Restore selection from session file
-    Restore,
-    /// Clear session file
-    Clear,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginAction {
     /// Create plugin template
     Init,
@@ -90,7 +80,6 @@ pub struct Config {
     pub watch_path: Option<PathBuf>,
     /// `--watch-timeout-secs <n>`: optional timeout for --watch.
     pub watch_timeout_secs: Option<u64>,
-    pub session_action: Option<SessionAction>,
     pub plugin_action: Option<PluginAction>,
     pub plugin_path: Option<PathBuf>,
     pub init_action: Option<InitAction>,
@@ -101,8 +90,6 @@ pub struct Config {
     pub init_ai_agents: Vec<AiIgnoreAgent>,
     /// Whether `init aiignore` should write files (default: dry-run)
     pub init_ai_write: bool,
-    /// Resume AI session by name (default: ai)
-    pub resume_ai_session: Option<String>,
     /// Start with AI activity follow-mode enabled (auto-focus on AI's last file)
     pub follow_ai: bool,
     /// Default model for the context budget bar, sourced from
@@ -153,7 +140,6 @@ impl Config {
         let mut watch_path: Option<PathBuf> = None;
         let mut watch_timeout_secs: Option<u64> = None;
         let mut explain_selection = false;
-        let mut session_action: Option<SessionAction> = None;
         let mut plugin_action: Option<PluginAction> = None;
         let mut plugin_path: Option<PathBuf> = None;
         let mut init_action: Option<InitAction> = None;
@@ -161,7 +147,6 @@ impl Config {
         let mut init_force = false;
         let mut init_ai_agents: Vec<AiIgnoreAgent> = Vec::new();
         let mut init_ai_write = false;
-        let mut resume_ai_session: Option<String> = None;
         let mut follow_ai = false;
         let mut diff_scope: Option<Option<String>> = None;
         let mut replay: Option<Option<String>> = None;
@@ -370,30 +355,6 @@ impl Config {
                         anyhow::bail!("--watch-timeout-secs requires a value");
                     }
                 }
-                "--session" => {
-                    if let Some(action) = args.next() {
-                        session_action = Some(match action.as_str() {
-                            "save" => SessionAction::Save,
-                            "restore" => SessionAction::Restore,
-                            "clear" => SessionAction::Clear,
-                            _ => {
-                                anyhow::bail!(
-                                    "--session requires 'save', 'restore', or 'clear', got '{}'",
-                                    action
-                                );
-                            }
-                        });
-                    } else {
-                        anyhow::bail!("--session requires 'save', 'restore', or 'clear'");
-                    }
-                }
-                "--resume-ai-session" => {
-                    let name = match args.peek() {
-                        Some(next) if !next.starts_with('-') => args.next().unwrap(),
-                        _ => "ai".to_string(),
-                    };
-                    resume_ai_session = Some(name);
-                }
                 "init" => {
                     let sub = args.next().ok_or_else(|| {
                         anyhow::anyhow!("init requires a target (e.g. claude, aiignore)")
@@ -587,7 +548,6 @@ impl Config {
             snapshot_diff,
             watch_path,
             watch_timeout_secs,
-            session_action,
             plugin_action,
             plugin_path,
             init_action,
@@ -595,7 +555,6 @@ impl Config {
             init_force,
             init_ai_agents,
             init_ai_write,
-            resume_ai_session,
             follow_ai,
             budget_default_model: if config_file.budget.default_model.is_empty() {
                 None
@@ -722,9 +681,6 @@ CLAUDE CODE INTEGRATION:
     --context-depth N   Max recursive scan depth for fallback file discovery
     --select-related F  Output related file paths for file F
     --explain-selection Include score/reasons for --select-related output
-    --session ACTION    Session management: save, restore, or clear
-    --resume-ai-session [NAME]
-                        Resume named AI session non-interactively (default name: ai)
     benchmark ai        Run AI benchmark scenarios (context-pack/review-pack/related/all)
     init claude [--path FILE] [--force]
                         Initialize Claude config with fileview MCP entry

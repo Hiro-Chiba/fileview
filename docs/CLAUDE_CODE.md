@@ -38,7 +38,6 @@ fv --watch src/lib.rs --watch-timeout-secs 5   # block until file changes
 | `--context-depth N` | Fallback scan depth |
 | `--select-related F` | Output related file paths |
 | `--explain-selection` | Include score/reasons for `--select-related` |
-| `--resume-ai-session [NAME]` | Restore AI session metadata (default: `ai`) |
 | `--tokens F` | Print cl100k_base token estimate for file `F` to stdout |
 | `--snapshot-create N` | Capture working-tree manifest to `.fileview/snapshots/N.json` |
 | `--snapshot-diff N` | Print `+/-/M` lines for changes since snapshot `N` |
