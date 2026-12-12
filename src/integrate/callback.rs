@@ -64,12 +64,33 @@ impl Callback {
             .map(|e| e.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        self.command
-            .replace(placeholder::PATH, &shell_escape(&path_str))
-            .replace(placeholder::DIR, &shell_escape(&dir_str))
-            .replace(placeholder::NAME, &shell_escape(&name_str))
-            .replace(placeholder::STEM, &shell_escape(&stem_str))
-            .replace(placeholder::EXT, &shell_escape(&ext_str))
+        let values = [
+            (placeholder::PATH, path_str),
+            (placeholder::DIR, dir_str),
+            (placeholder::NAME, name_str),
+            (placeholder::STEM, stem_str),
+            (placeholder::EXT, ext_str),
+        ];
+        // One pass over the template. Chained replace calls also expanded
+        // placeholders inside values that were already inserted, so a file
+        // named `$(cmd){name}` closed the quotes and ran `cmd`.
+        let mut expanded = String::with_capacity(self.command.len());
+        let mut rest = self.command.as_str();
+        'scan: while let Some(start) = rest.find('{') {
+            expanded.push_str(&rest[..start]);
+            rest = &rest[start..];
+            for (key, value) in &values {
+                if let Some(after) = rest.strip_prefix(key) {
+                    expanded.push_str(&shell_escape(value));
+                    rest = after;
+                    continue 'scan;
+                }
+            }
+            expanded.push('{');
+            rest = &rest[1..];
+        }
+        expanded.push_str(rest);
+        expanded
     }
 
     pub fn execute(&self, path: &Path) -> anyhow::Result<CallbackResult> {
@@ -137,6 +158,37 @@ fn shell_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_placeholder_inside_a_file_name_is_not_expanded_again() {
+        let cb = Callback::new("code {path}");
+        let path = PathBuf::from("/proj/$(id){name}");
+
+        assert_eq!(cb.expand(&path), "code '/proj/$(id){name}'");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_cannot_run_a_command_through_on_select() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let marker = temp.path().join("PWNED");
+        let name = format!("$(touch {}){{name}}", marker.display());
+        let cb = Callback::new("true {path}");
+
+        cb.execute(&temp.path().join(name)).unwrap();
+
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn braces_that_are_not_placeholders_are_kept() {
+        let cb = Callback::new("echo {} {nope} {name}");
+
+        assert_eq!(
+            cb.expand(&PathBuf::from("/a/b.txt")),
+            "echo {} {nope} 'b.txt'"
+        );
+    }
 
     #[test]
     fn test_placeholder_expansion() {
