@@ -46,7 +46,7 @@ clipboard = ["dep:arboard"]
 # fails and the optional plugin manager stays `None`.
 lua = ["dep:mlua"]
 # SVG preview rasterized with `resvg`, without its text and font support, so
-# text inside an SVG is not drawn. Disabling saves about 400 KB and shows SVG
+# text inside an SVG is not drawn. Disabling saves about 450 KB and shows SVG
 # files as XML source instead.
 svg = ["dep:resvg"]
 # Enable Chafa fallback for better image quality on terminals without native protocol support
