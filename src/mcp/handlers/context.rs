@@ -501,6 +501,8 @@ mod tests {
         assert!(!text.contains("outside.ts"), "{text}");
     }
 
+    // The dependency graph is part of the `ai` feature.
+    #[cfg(feature = "ai")]
     #[test]
     fn the_dependency_graph_merges_paths_to_the_same_file() {
         let (_temp, root) = project_next_to_a_secret();
