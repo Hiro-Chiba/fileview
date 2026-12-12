@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-12
+
+FileView 3.2.1 fixes the remaining low severity issues from the 3.2.0 security review, corrects the help text, and removes session options that never worked.
+
+### Security
+
+- Custom preview commands in `[preview.custom]` no longer run a file name as a command when `$f` is written as `"$f"` or `'$f'`. On macOS and Linux the path now reaches the shell only through the `FILEVIEW_PREVIEW_FILE` variable, and each `$f` is quoted to fit where it stands, so existing configs keep working.
+- Video thumbnails are kept in `fileview/thumbnails` in the user cache folder instead of the shared temp folder. On Linux, another user could plant a symlink with the predictable thumbnail name in `/tmp` and have ffmpeg overwrite the file it pointed to.
+
+### Fixed
+
+- `--pick --format json` writes valid JSON for any file name. Names with control characters such as ESC used to produce invalid output.
+- `fv --help` describes `R` as bulk rename of marked files, or refresh when none are marked, and lists `F5` as refresh on its own line.
+
+### Removed
+
+These never worked, so removing them changes no behavior.
+
+- `--session save`, `--session restore`, and `--session clear`. Nothing ever saved a session, so `restore` never found one.
+- `--resume-ai-session`. It read the same session files, which were never written.
+
+### Changed
+
+- The release binary is about 17 KB smaller (6.88 MB instead of 6.89 MB on macOS ARM64).
+- CONTRIBUTING.md describes the merge commits the project uses, and the `svg` feature comment in Cargo.toml gives the current size of about 450 KB.
+
 ## [3.2.0] - 2026-12-12
 
 FileView 3.2.0 makes file operations safer and closes several ways an untrusted folder could run code or leak files. A failed copy, move, or delete no longer closes FileView, and partial failures, symlinks, and moves to other drives are handled. The minimum supported Rust version is now 1.91.
