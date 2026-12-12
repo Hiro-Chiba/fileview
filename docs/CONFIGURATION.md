@@ -41,8 +41,11 @@ log = "tail -n 200 $f"
 ```
 
 Each entry maps a file extension to a shell command whose output replaces the
-built-in preview. `$f` is replaced with the shell-escaped file path. No other
-placeholder is supported here. The extension match is case-sensitive, so `csv`
+built-in preview. `$f` stands for the file path. On macOS and Linux the path
+is passed to the shell as a variable, so `$f`, `"$f"`, and `'$f'` all work and
+a file name can never run as a command. On Windows `$f` is replaced with the
+quoted path, so write it without quotes. No other placeholder is supported
+here. The extension match is case-sensitive, so `csv`
 does not match `DATA.CSV`. The output is shown as plain text, so color codes from
 tools such as `jq -C` or `glow` are not drawn as colors.
 
