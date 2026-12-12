@@ -6,9 +6,7 @@ use super::operations::find_git_executable;
 
 fn git_command(dir: &Path) -> Option<Command> {
     find_git_executable()?;
-    let mut command = super::command(dir);
-    command.env("GIT_OPTIONAL_LOCKS", "0");
-    Some(command)
+    Some(super::command(dir))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

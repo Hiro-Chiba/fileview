@@ -16,22 +16,30 @@ fileview (fv) is a file browser that runs with the user's permissions.
 
 ## Git Integration
 
-fileview runs `git status` on any folder it opens, so a folder unpacked from an
-archive can bring its own `.git/config`. Git would normally run programs named
-there. fileview turns off `core.fsmonitor`, signature checks in `log`, and the
-filters and signing programs set in the repository's own config. It does not
-look inside submodules for uncommitted changes, because that would run git with
-the submodule's config, and it runs `diff` and `log` with `--no-ext-diff` and
-`--no-textconv`. Filters set in your global config, such as Git LFS, still
-apply. If the repository's config cannot be read, or names a filter in a way
-that cannot be overridden, fileview shows no Git information for it.
+fileview runs `git status` and `git diff` on any folder it opens, so a folder
+unpacked from an archive can bring its own `.git/config` and `.git/hooks`. Git
+would normally run programs named there. For these automatic calls, fileview:
 
-Staging a file in fileview, and the MCP server's `stage_files` and
-`create_commit`, are actions you ask for, so they keep the repository's
-filters and signing programs. Tools such as Git LFS, git-crypt, and
-per-repository commit signing need them. Only stage or commit in
-repositories you trust. Git hooks are not run by these commands, but they do run
-for the MCP server's `create_commit`, as described below.
+- turns off `core.fsmonitor`, hooks, and signature checks in `log`
+- turns off the filters and signing programs set in the repository's own config
+- keeps git from writing the index or fetching missing objects
+- does not look inside submodules for uncommitted changes, because that would
+  run git with the submodule's config
+- runs `diff` and `log` with `--no-ext-diff` and `--no-textconv`
+
+Filters set in your global config, such as Git LFS, still apply. In a
+repository whose own config sets filters, such as one unlocked with git-crypt,
+a file that was touched but not changed may show as modified until Git
+refreshes its index. If the repository's config cannot be checked, fileview
+shows no Git information for it. This includes Git older than 2.26, a config
+that names a filter which cannot be overridden, and config output that is not
+UTF-8.
+
+Staging and unstaging a file in fileview, and the MCP server's `stage_files`
+and `create_commit`, are actions you ask for. They keep the repository's
+filters, signing programs, and hooks, because tools such as Git LFS, git-crypt,
+and per-repository commit signing need them. Only stage or commit in
+repositories you trust.
 
 ## Lua Plugins
 

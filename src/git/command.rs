@@ -28,6 +28,14 @@ pub(crate) const STATUS_ARGS: [&str; 1] = ["--ignore-submodules=dirty"];
 pub(crate) fn command(dir: &Path) -> Command {
     let mut command = trusted_command(dir);
     command
+        // Without the index lock, status and diff do not write the index,
+        // which would run the repository's post-index-change hook.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // A partial clone would fetch missing objects using transport
+        // programs from the repository's config.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        // No automatic call needs hooks, wherever the repository puts them.
+        .args(["-c", "core.hooksPath=/dev/null"])
         // Verifying a signed commit in log runs gpg.program.
         .args(["-c", "log.showSignature=false"])
         // A fallback for calls without STATUS_ARGS or DIFF_ARGS. Checking a
@@ -97,8 +105,9 @@ fn repository_program_keys(dir: &Path) -> Option<Vec<String>> {
     if !matches!(output.status.code(), Some(0 | 1)) {
         return None;
     }
-    // With --null each entry is `scope NUL key LF value NUL`.
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    // With --null each entry is `scope NUL key LF value NUL`. A name that is
+    // not UTF-8 could not be passed back to git unchanged, so give up.
+    let stdout = String::from_utf8(output.stdout).ok()?;
     let mut fields = stdout.split('\0');
     let mut keys = Vec::new();
     while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
@@ -343,5 +352,29 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(String::from_utf8_lossy(&staged.stdout), "ABC\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_does_not_run_the_post_index_change_hook() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let repo = hostile_repo(&temp);
+        let hook = repo.join(".git/hooks/post-index-change");
+        let marker = temp.path().join("HOOK_RAN");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        // Make git compare contents and want to refresh the index.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        fs::write(repo.join("f.txt"), "c\n").unwrap();
+
+        command(&repo)
+            .args(["status", "--porcelain=v1"])
+            .args(STATUS_ARGS)
+            .output()
+            .unwrap();
+
+        assert!(!marker.exists());
     }
 }
