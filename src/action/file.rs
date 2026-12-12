@@ -88,10 +88,55 @@ pub fn move_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
     let file_name = src
         .file_name()
         .ok_or_else(|| anyhow::anyhow!("Cannot move '{}': no filename", src.display()))?;
+    let destination_dir = dest_dir.canonicalize()?;
+    // Pasting back into the same folder would otherwise rename the item to
+    // name_1, because the item itself already holds the name.
+    if src.parent().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&destination_dir) {
+        return Ok(src.to_path_buf());
+    }
+    if src.is_dir() && destination_dir.starts_with(src.canonicalize()?) {
+        anyhow::bail!("Cannot move directory '{}' into itself", src.display());
+    }
+
     let dest = get_unique_path(&dest_dir.join(file_name));
-    std::fs::rename(src, &dest)
-        .map_err(|e| anyhow::anyhow!("Failed to move '{}': {}", src.display(), e))?;
-    Ok(dest)
+    match std::fs::rename(src, &dest) {
+        Ok(()) => Ok(dest),
+        // rename cannot cross filesystems, such as a move onto a USB drive,
+        // so copy first and remove the original only after the copy is done.
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            move_across_devices(src, &dest)
+                .map_err(|e| anyhow::anyhow!("Failed to move '{}': {}", src.display(), e))?;
+            Ok(dest)
+        }
+        Err(error) => Err(anyhow::anyhow!(
+            "Failed to move '{}': {}",
+            src.display(),
+            error
+        )),
+    }
+}
+
+fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let copied = if src.is_dir() {
+        copy_dir_recursive(src, dest)
+    } else {
+        std::fs::copy(src, dest).map(|_| ()).map_err(Into::into)
+    };
+    if let Err(error) = copied {
+        // dest was a fresh unique path, so only our partial copy is removed.
+        let _ = if dest.is_dir() {
+            std::fs::remove_dir_all(dest)
+        } else {
+            std::fs::remove_file(dest)
+        };
+        return Err(error);
+    }
+    if src.is_dir() {
+        std::fs::remove_dir_all(src)?;
+    } else {
+        std::fs::remove_file(src)?;
+    }
+    Ok(())
 }
 
 /// Appends _1, _2, etc. when the path already exists.
@@ -324,6 +369,32 @@ mod tests {
         let temp = TempDir::new().unwrap();
         assert!(create_file(temp.path(), "../evil.txt").is_err());
         assert!(create_dir(temp.path(), "../evil_dir").is_err());
+    }
+
+    #[test]
+    fn moving_into_the_folder_it_is_already_in_keeps_its_name() {
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("file.txt");
+        fs::write(&src, "content").unwrap();
+
+        let result = move_to(&src, temp.path()).unwrap();
+
+        assert_eq!(result, src);
+        assert!(src.exists());
+        assert!(!temp.path().join("file_1.txt").exists());
+    }
+
+    #[test]
+    fn moving_a_directory_into_its_own_subdirectory_is_refused() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join("dir");
+        let child = dir.join("child");
+        fs::create_dir_all(&child).unwrap();
+
+        let error = move_to(&dir, &child).unwrap_err();
+
+        assert!(error.to_string().contains("into itself"));
+        assert!(child.exists());
     }
 
     #[test]
