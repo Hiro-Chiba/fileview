@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::operations::find_git_executable;
 
@@ -49,12 +48,12 @@ impl FileDiff {
 /// * `Some(FileDiff)` if the file has changes
 /// * `None` if there are no changes or an error occurred
 pub fn get_diff(repo_root: &Path, file: &Path, staged: bool) -> Option<FileDiff> {
-    let git = find_git_executable()?;
+    find_git_executable()?;
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let mut cmd = Command::new(git);
-    cmd.arg("diff");
+    let mut cmd = super::command(repo_root);
+    cmd.arg("diff").args(super::DIFF_ARGS);
 
     if staged {
         cmd.arg("--cached");
