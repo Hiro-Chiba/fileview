@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::str::FromStr;
 
 use crate::mcp::token::estimate_tokens;
@@ -415,7 +414,7 @@ fn is_code_like(path: &Path) -> bool {
 }
 
 fn append_git_diff_stat(root: &Path, out: &mut Vec<u8>) -> io::Result<()> {
-    let diff = git_stdout(root, &["diff", "--stat"])?;
+    let diff = git_stdout(root, &["diff", "--stat", "--no-ext-diff", "--no-textconv"])?;
     if diff.trim().is_empty() {
         return Ok(());
     }
@@ -477,7 +476,7 @@ fn collect_error_candidates(
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> io::Result<String> {
-    let output = Command::new("git").args(args).current_dir(root).output()?;
+    let output = crate::git::command(root).args(args).output()?;
     if !output.status.success() {
         return Ok(String::new());
     }

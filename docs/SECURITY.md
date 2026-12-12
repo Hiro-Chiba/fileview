@@ -14,6 +14,16 @@ fileview (fv) is a file browser that runs with the user's permissions.
   plugins (see below) and the MCP server's build/test/lint tools. Both execute
   with your full permissions.
 
+## Git Integration
+
+fileview runs `git status` on any folder it opens, so a folder unpacked from an
+archive can bring its own `.git/config`. Git would normally run programs named
+there. fileview turns off `core.fsmonitor` and the clean, smudge, and process
+filters set in the repository's own config, and runs `diff` and `log` with
+`--no-ext-diff` and `--no-textconv`. Filters set in your global config, such as
+Git LFS, still apply. Git hooks are not run by these commands, but they do run
+for the MCP server's `create_commit`, as described below.
+
 ## Lua Plugins
 
 Plugins are trusted user code and are **not** sandboxed. A loaded plugin has
@@ -43,7 +53,7 @@ intended for a local AI client.
   project's own toolchain (build scripts, test code, lint plugins), and
   `run_build` also accepts a command from a fixed allowlist that includes `npm`,
   `make`, and `pip`. `stage_files` and `create_commit` run `git add` and
-  `git commit`, which run the repository's Git hooks and filters. Exposing these
+  `git commit`, which run the repository's Git hooks. Exposing these
   tools to an AI client is equivalent to allowing local code execution within the
   project, so only point the server at repositories you trust.
 

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-use std::process::Command;
 
 use crate::git::GitStatus;
 
@@ -76,18 +75,16 @@ pub fn output_context(root: &Path) -> io::Result<()> {
 }
 
 fn is_working_tree_clean(root: &Path) -> bool {
-    Command::new("git")
+    crate::git::command(root)
         .args(["status", "--porcelain"])
-        .current_dir(root)
         .output()
         .map(|o| o.status.success() && o.stdout.is_empty())
         .unwrap_or(false)
 }
 
 fn get_recent_commit(root: &Path) -> Option<String> {
-    let output = Command::new("git")
+    let output = crate::git::command(root)
         .args(["log", "-1", "--format=%s (%cr)"])
-        .current_dir(root)
         .output()
         .ok()?;
 

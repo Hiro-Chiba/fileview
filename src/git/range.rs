@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// Per-file added and deleted line counts.
 ///
@@ -67,10 +66,10 @@ pub fn compute(root: &Path, revspec: Option<&str>) -> anyhow::Result<DiffRange> 
 }
 
 fn compute_from_numstat(root: &Path, revspec: &str) -> anyhow::Result<DiffRange> {
-    let output = Command::new("git")
-        .args(["-C"])
-        .arg(root)
-        .args(["diff", "--numstat", "-M", revspec])
+    let output = crate::git::command(root)
+        .args(["diff", "--numstat", "-M"])
+        .args(crate::git::NO_DIFF_PROGRAMS)
+        .arg(revspec)
         .output()
         .map_err(|e| anyhow::anyhow!("failed to run git diff: {}", e))?;
     if !output.status.success() {
@@ -83,9 +82,7 @@ fn compute_from_numstat(root: &Path, revspec: &str) -> anyhow::Result<DiffRange>
 }
 
 fn compute_from_status(root: &Path) -> anyhow::Result<DiffRange> {
-    let output = Command::new("git")
-        .args(["-C"])
-        .arg(root)
+    let output = crate::git::command(root)
         .args(["status", "--porcelain"])
         .output()
         .map_err(|e| anyhow::anyhow!("failed to run git status: {}", e))?;
@@ -124,10 +121,9 @@ fn compute_from_status(root: &Path) -> anyhow::Result<DiffRange> {
     }
 
     let mut numstat_by_path = HashMap::new();
-    if let Ok(output) = Command::new("git")
-        .args(["-C"])
-        .arg(root)
+    if let Ok(output) = crate::git::command(root)
         .args(["diff", "--numstat", "-M"])
+        .args(crate::git::NO_DIFF_PROGRAMS)
         .output()
     {
         if output.status.success() {
@@ -135,10 +131,9 @@ fn compute_from_status(root: &Path) -> anyhow::Result<DiffRange> {
             numstat_by_path.extend(parse_numstat(root, &stdout));
         }
     }
-    if let Ok(output) = Command::new("git")
-        .args(["-C"])
-        .arg(root)
+    if let Ok(output) = crate::git::command(root)
         .args(["diff", "--cached", "--numstat", "-M"])
+        .args(crate::git::NO_DIFF_PROGRAMS)
         .output()
     {
         if output.status.success() {

@@ -4,12 +4,11 @@ use std::process::Command;
 
 use super::operations::find_git_executable;
 
-fn git_command() -> Option<Command> {
-    find_git_executable().map(|executable| {
-        let mut command = Command::new(executable);
-        command.env("GIT_OPTIONAL_LOCKS", "0");
-        command
-    })
+fn git_command(dir: &Path) -> Option<Command> {
+    find_git_executable()?;
+    let mut command = super::command(dir);
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    Some(command)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -134,7 +133,7 @@ impl GitStatus {
 }
 
 fn find_git_root(path: &Path) -> Option<PathBuf> {
-    let output = git_command()?
+    let output = git_command(path)?
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(path)
         .output()
@@ -149,7 +148,7 @@ fn find_git_root(path: &Path) -> Option<PathBuf> {
 }
 
 fn get_current_branch(repo_root: &Path) -> Option<String> {
-    let output = git_command()?
+    let output = git_command(repo_root)?
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(repo_root)
         .output()
@@ -159,7 +158,7 @@ fn get_current_branch(repo_root: &Path) -> Option<String> {
         let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if branch == "HEAD" {
             // Detached HEAD, so show the short commit hash instead.
-            let hash_output = git_command()?
+            let hash_output = git_command(repo_root)?
                 .args(["rev-parse", "--short", "HEAD"])
                 .current_dir(repo_root)
                 .output()
@@ -192,7 +191,7 @@ fn load_git_status(
     let mut staged_files: HashSet<PathBuf> = HashSet::new();
 
     // -uall shows all untracked files (required for per-file status display)
-    let Some(mut cmd) = git_command() else {
+    let Some(mut cmd) = git_command(repo_root) else {
         return (statuses, dir_statuses, staged_files);
     };
     cmd.args(["status", "--porcelain=v1", "-z", "-uall"]);
