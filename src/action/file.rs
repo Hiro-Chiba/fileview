@@ -124,6 +124,9 @@ fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
         copy_new(src, dest)?;
     }
     if is_real_dir(src) {
+        // Entries inside a read-only folder cannot be unlinked, so the owner
+        // gets write access first. The folder is about to be removed anyway.
+        make_tree_writable(src);
         // remove_dir_all stops at the first entry it cannot delete, so the
         // original may be partly gone. The full copy is the only complete
         // version, so it stays and the message says where it is.
@@ -141,6 +144,37 @@ fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
         anyhow::bail!("Could not remove the original: {}", error);
     }
     Ok(())
+}
+
+/// Gives the owner write access to every real folder in the tree, from the
+/// top down, so that its entries can be removed.
+fn make_tree_writable(root: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            if let Ok(meta) = dir.symlink_metadata() {
+                let mode = meta.permissions().mode();
+                if mode & 0o700 != 0o700 {
+                    let _ = std::fs::set_permissions(
+                        &dir,
+                        std::fs::Permissions::from_mode(mode | 0o700),
+                    );
+                }
+            }
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                pending.extend(
+                    entries
+                        .flatten()
+                        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+                        .map(|entry| entry.path()),
+                );
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = root;
 }
 
 /// is_dir() follows symlinks, so a link to a folder would be treated as the
@@ -199,6 +233,8 @@ fn copy_new(src: &Path, dest: &Path) -> anyhow::Result<()> {
         let copied = copy_dir_contents(src, dest, &mut folders)
             .and_then(|()| apply_folder_permissions(src, dest, &folders));
         if let Err(error) = copied {
+            // Folders that already got a read-only mode would block removal.
+            make_tree_writable(dest);
             if std::fs::remove_dir_all(dest).is_err() {
                 anyhow::bail!("{}. A partial copy was left at '{}'", error, dest.display());
             }
@@ -610,6 +646,49 @@ mod tests {
 
         assert!(moved.symlink_metadata().unwrap().file_type().is_symlink());
         assert!(link.symlink_metadata().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_move_removes_a_folder_with_read_only_subfolders() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("project");
+        fs::create_dir_all(src.join("vendor")).unwrap();
+        fs::write(src.join("vendor/lib.rs"), "code").unwrap();
+        fs::set_permissions(src.join("vendor"), fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("moved");
+
+        move_across_devices(&src, &dest).unwrap();
+
+        assert!(src.symlink_metadata().is_err());
+        assert_eq!(
+            fs::read_to_string(dest.join("vendor/lib.rs")).unwrap(),
+            "code"
+        );
+        fs::set_permissions(dest.join("vendor"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_move_that_cannot_remove_the_original_file_leaves_no_copy() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        let src = locked.join("photo.jpg");
+        fs::write(&src, "pixels").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("photo.jpg");
+
+        let result = move_across_devices(&src, &dest);
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert!(src.exists());
+        assert!(dest.symlink_metadata().is_err());
     }
 
     #[test]
