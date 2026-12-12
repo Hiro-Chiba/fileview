@@ -20,6 +20,7 @@ pub fn get_git_status(root: &Path) -> ToolCallResult {
 
     let git_output = crate::git::command(root)
         .args(["status", "--porcelain=v1", "-uall"])
+        .args(crate::git::STATUS_ARGS)
         .output();
 
     match git_output {
@@ -110,9 +111,8 @@ pub fn git_log(root: &Path, limit: Option<usize>, path: Option<&str>) -> ToolCal
         "log".to_string(),
         format!("-{}", limit),
         "--pretty=format:%h|%an|%ar|%s".to_string(),
-        "--no-ext-diff".to_string(),
-        "--no-textconv".to_string(),
     ];
+    args.extend(crate::git::DIFF_ARGS.iter().map(|arg| arg.to_string()));
 
     // Security: Validate path if specified
     if let Some(p) = path {

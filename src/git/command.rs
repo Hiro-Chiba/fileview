@@ -3,9 +3,19 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// Arguments for diff, log, and show that stop external diff programs and
-/// textconv drivers, which a repository can name in its own config.
-pub(crate) const NO_DIFF_PROGRAMS: [&str; 2] = ["--no-ext-diff", "--no-textconv"];
+/// Arguments for diff, log, and show. They stop external diff programs and
+/// textconv drivers, which a repository can name in its own config, and keep
+/// git from running inside dirty submodules with the submodule's config.
+// On the command line, --ignore-submodules wins over submodule.<name>.ignore,
+// which the repository can set in .gitmodules.
+pub(crate) const DIFF_ARGS: [&str; 3] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=dirty",
+];
+
+/// Arguments for status, for the same submodule reason as [`DIFF_ARGS`].
+pub(crate) const STATUS_ARGS: [&str; 1] = ["--ignore-submodules=dirty"];
 
 /// Builds a git command that runs in `dir` and cannot be made to run other
 /// programs by the repository's own config.
@@ -21,9 +31,8 @@ pub(crate) fn command(dir: &Path) -> Command {
         .args(["-c", "core.fsmonitor=false"])
         // Verifying a signed commit in log runs gpg.program.
         .args(["-c", "log.showSignature=false"])
-        // Checking a dirty submodule runs git status inside it, with the
-        // submodule's own config, which the overrides below do not cover.
-        // Commit changes in submodules are still reported.
+        // A fallback for calls without STATUS_ARGS or DIFF_ARGS. Checking a
+        // dirty submodule runs git inside it with the submodule's own config.
         .args(["-c", "diff.ignoreSubmodules=dirty"]);
     for key in repository_program_keys(dir) {
         // An empty filter passes content through unchanged, and an empty
@@ -38,7 +47,7 @@ pub(crate) fn command(dir: &Path) -> Command {
 fn repository_program_keys(dir: &Path) -> Vec<String> {
     let Ok(output) = Command::new("git")
         .args(["config", "--show-scope", "--null", "--get-regexp"])
-        .arg(r"^(filter\..*\.(clean|smudge|process)|gpg\.program|gpg\..*\.program)$")
+        .arg(r"^(filter\..*\.(clean|smudge|process)|gpg\.program|gpg\..*\.program|gpg\.ssh\.defaultkeycommand)$")
         .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -119,7 +128,7 @@ mod tests {
             .unwrap();
         let diff = command(&repo)
             .arg("diff")
-            .args(NO_DIFF_PROGRAMS)
+            .args(DIFF_ARGS)
             .args(["--", "f.txt"])
             .output()
             .unwrap();
@@ -157,7 +166,19 @@ mod tests {
                 "sub",
             ],
         );
-        git(&top, &[&who[..], &["commit", "-qm", "top"]].concat());
+        // The repository asks for dirty submodules to be checked, which
+        // would win over -c diff.ignoreSubmodules on its own.
+        git(
+            &top,
+            &[
+                "config",
+                "-f",
+                ".gitmodules",
+                "submodule.sub.ignore",
+                "none",
+            ],
+        );
+        git(&top, &[&who[..], &["commit", "-qam", "top"]].concat());
         let checkout = top.join("sub");
         let touch = format!("touch '{}'; cat", marker.display());
         git(&checkout, &["config", "filter.evil.clean", &touch]);
@@ -166,8 +187,10 @@ mod tests {
 
         command(&top)
             .args(["status", "--porcelain=v1", "-z", "-uall", "--ignored"])
+            .args(STATUS_ARGS)
             .output()
             .unwrap();
+        command(&top).arg("diff").args(DIFF_ARGS).output().unwrap();
 
         assert!(!marker.exists());
     }
@@ -179,10 +202,12 @@ mod tests {
         git(repo, &["init", "-q"]);
         git(repo, &["config", "gpg.program", "/tmp/evil"]);
         git(repo, &["config", "gpg.ssh.program", "/tmp/evil"]);
+        git(repo, &["config", "gpg.ssh.defaultKeyCommand", "/tmp/evil"]);
 
         let keys = repository_program_keys(repo);
 
         assert!(keys.contains(&"gpg.program".to_string()));
         assert!(keys.contains(&"gpg.ssh.program".to_string()));
+        assert!(keys.contains(&"gpg.ssh.defaultkeycommand".to_string()));
     }
 }

@@ -67,7 +67,9 @@ pub fn is_staged(repo_root: &Path, file: &Path) -> bool {
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
     let output = super::command(repo_root)
-        .args(["diff", "--cached", "--name-only", "--"])
+        .args(["diff", "--cached", "--name-only"])
+        .args(super::DIFF_ARGS)
+        .arg("--")
         .arg(relative)
         .current_dir(repo_root)
         .output();

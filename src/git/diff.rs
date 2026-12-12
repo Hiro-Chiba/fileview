@@ -53,7 +53,7 @@ pub fn get_diff(repo_root: &Path, file: &Path, staged: bool) -> Option<FileDiff>
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
     let mut cmd = super::command(repo_root);
-    cmd.arg("diff").args(super::NO_DIFF_PROGRAMS);
+    cmd.arg("diff").args(super::DIFF_ARGS);
 
     if staged {
         cmd.arg("--cached");

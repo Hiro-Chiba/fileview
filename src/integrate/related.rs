@@ -153,6 +153,7 @@ fn changed_paths_in_repo(target: &Path) -> HashSet<PathBuf> {
     };
     let output = crate::git::command(repo_root)
         .args(["status", "--porcelain"])
+        .args(crate::git::STATUS_ARGS)
         .output();
 
     let Ok(output) = output else {

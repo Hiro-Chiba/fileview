@@ -194,7 +194,8 @@ fn load_git_status(
     let Some(mut cmd) = git_command(repo_root) else {
         return (statuses, dir_statuses, staged_files);
     };
-    cmd.args(["status", "--porcelain=v1", "-z", "-uall"]);
+    cmd.args(["status", "--porcelain=v1", "-z", "-uall"])
+        .args(super::STATUS_ARGS);
     if include_ignored {
         cmd.arg("--ignored");
     }

@@ -77,6 +77,7 @@ pub fn output_context(root: &Path) -> io::Result<()> {
 fn is_working_tree_clean(root: &Path) -> bool {
     crate::git::command(root)
         .args(["status", "--porcelain"])
+        .args(crate::git::STATUS_ARGS)
         .output()
         .map(|o| o.status.success() && o.stdout.is_empty())
         .unwrap_or(false)

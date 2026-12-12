@@ -315,6 +315,7 @@ fn newest_mtime_seconds(root: &Path) -> Option<u64> {
 fn git_dirty_count(root: &Path) -> Option<usize> {
     let output = crate::git::command(root)
         .args(["status", "--porcelain"])
+        .args(crate::git::STATUS_ARGS)
         .output()
         .ok()?;
     if !output.status.success() {
