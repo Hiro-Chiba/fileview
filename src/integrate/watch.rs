@@ -49,6 +49,7 @@ pub fn watch_until_change(
     // Taken before the watch starts, so anything that happened earlier has
     // a status change time before it.
     let started = SystemTime::now();
+    let started_at = Instant::now();
     let (tx, rx) = channel();
     let mut debouncer = new_debouncer(Duration::from_millis(100), move |res| {
         let _ = tx.send(res);
@@ -88,14 +89,17 @@ pub fn watch_until_change(
 
         match recv_result {
             Ok(Ok(DebouncedEventBatch::Events(events))) => {
+                // FSEvents can deliver the creation of a file well after the
+                // drain window above. Such an event says nothing changed
+                // since the watch started, so keep waiting. The check only
+                // runs early on, because timestamps can be coarse or come
+                // from another clock, and a later event is always real.
+                let replay_possible = started_at.elapsed() < REPLAY_WINDOW;
                 let mut changed: Vec<PathBuf> = events
                     .into_iter()
                     .map(|e| e.path)
-                    .filter(|path| !changed_before(path, started))
+                    .filter(|path| !(replay_possible && changed_before(path, started)))
                     .collect();
-                // FSEvents can deliver the creation of a file well after the
-                // drain window above. Such an event says nothing changed
-                // since the watch started, so keep waiting.
                 if changed.is_empty() {
                     continue;
                 }
@@ -116,19 +120,25 @@ pub fn watch_until_change(
     }
 }
 
+/// How long after the watch starts an event may still be a late report of
+/// earlier activity. Observed delays on macOS are around 300 ms.
+const REPLAY_WINDOW: Duration = Duration::from_secs(1);
+
 /// Whether `path` still exists and its status last changed before `time`.
 /// Writes, renames, and permission changes all update the status change
 /// time, so a path that passes this check was not touched since `time`.
 // The modification time would miss a file renamed into place, which keeps
 // the modification time of its source.
+/// For a symlink, both the link and the file it points to must be unchanged.
 #[cfg(unix)]
 fn changed_before(path: &Path, time: SystemTime) -> bool {
     use std::os::unix::fs::MetadataExt;
-    path.symlink_metadata().is_ok_and(|meta| {
+    let before = |meta: std::fs::Metadata| {
         let ctime = std::time::UNIX_EPOCH
             + Duration::new(meta.ctime().max(0) as u64, meta.ctime_nsec() as u32);
         ctime < time
-    })
+    };
+    path.symlink_metadata().is_ok_and(before) && path.metadata().is_ok_and(before)
 }
 
 /// Windows does not replay events from before the watch, and has no status
@@ -184,6 +194,34 @@ mod tests {
         ready_tx.send(()).unwrap();
         let outcome = watch_until_change(&[folder], Some(Duration::from_secs(10))).unwrap();
         mover.join().unwrap();
+
+        assert!(
+            matches!(outcome, WatchOutcome::Changed(_)),
+            "got {outcome:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writing_through_a_watched_symlink_returns_changed() {
+        let tmp = TempDir::new().unwrap();
+        let real = tmp.path().join("real.txt");
+        let link = tmp.path().join("link.txt");
+        fs::write(&real, "initial\n").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let (ready_tx, ready_rx) = mpsc::channel::<()>();
+        let writer = thread::spawn(move || {
+            let _ = ready_rx.recv();
+            for i in 0..20 {
+                thread::sleep(Duration::from_millis(150));
+                let _ = fs::write(&real, format!("write {}\n", i));
+            }
+        });
+
+        ready_tx.send(()).unwrap();
+        let outcome = watch_one(&link, Some(Duration::from_secs(10))).unwrap();
+        drop(writer);
 
         assert!(
             matches!(outcome, WatchOutcome::Changed(_)),
