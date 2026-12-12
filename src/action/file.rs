@@ -198,32 +198,38 @@ fn copy_new(src: &Path, dest: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// Copies a file to a hidden temporary name first and then links it into
-/// place, which fails instead of replacing anything that already exists.
+/// Copies a file inside a new private folder next to `dest` and then links
+/// it into place, which fails instead of replacing anything that exists.
 // Reserving dest with create_new before fs::copy would also be exclusive,
 // but fs::copy then finds an existing file and skips the instant copy on
-// write clone that APFS offers, so every copy became a full byte copy.
+// write clone that APFS offers, so every copy became a full byte copy. A
+// temporary file checked only by name could be swapped for a symlink before
+// fs::copy writes to it, so the copy happens in a 0700 folder that this call
+// created and nobody else can write to.
 fn copy_file_exclusive(src: &Path, dest: &Path) -> anyhow::Result<()> {
-    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-    let temp = (0..)
-        .map(|n| dest.with_file_name(format!(".{name}.fv-{}-{n}.tmp", std::process::id())))
-        .find(|path| path.symlink_metadata().is_err())
-        .expect("an unused temporary name exists");
-    if let Err(error) = std::fs::copy(src, &temp) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(error.into());
-    }
-    let placed = match std::fs::hard_link(&temp, dest) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
-        // Some filesystems, such as FAT on USB drives, cannot hard link.
-        // The final check and rename there are not atomic.
-        Err(_) if dest.symlink_metadata().is_ok() => {
-            Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+    let parent = dest.parent().unwrap_or(Path::new("."));
+    let staging = (0..)
+        .map(|n| parent.join(format!(".fv-copy-{}-{n}", std::process::id())))
+        .find_map(|path| match create_private_dir(&path) {
+            Ok(()) => Some(Ok(path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+            Err(error) => Some(Err(error)),
+        })
+        .expect("an unused staging folder name exists")?;
+    let temp = staging.join("file");
+    let placed = std::fs::copy(src, &temp).and_then(|_| {
+        match std::fs::hard_link(&temp, dest) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(error),
+            // Some filesystems, such as FAT on USB drives, cannot hard link.
+            // The final check and rename there are not atomic.
+            Err(_) if dest.symlink_metadata().is_ok() => {
+                Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists))
+            }
+            Err(_) => std::fs::rename(&temp, dest),
         }
-        Err(_) => std::fs::rename(&temp, dest),
-    };
-    let _ = std::fs::remove_file(&temp);
+    });
+    let _ = std::fs::remove_dir_all(&staging);
     placed.map_err(|e| anyhow::anyhow!("Cannot create '{}': {}", dest.display(), e))
 }
 
