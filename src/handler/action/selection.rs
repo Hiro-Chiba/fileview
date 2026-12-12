@@ -58,7 +58,14 @@ pub fn handle(action: KeyAction, state: &mut AppState, focused_path: &Option<Pat
             } else {
                 state.selected_paths.iter().cloned().collect()
             };
-            if !paths.is_empty() {
+            // Moving the root away would leave the tree without a folder.
+            let paths: Vec<PathBuf> = paths
+                .into_iter()
+                .filter(|path| *path != state.root)
+                .collect();
+            if paths.is_empty() {
+                state.set_message("Cannot cut the folder fileview was opened on");
+            } else {
                 let mut clipboard = Clipboard::new();
                 let count = paths.len();
                 clipboard.cut(paths);

@@ -14,14 +14,22 @@ env:
 
 jobs:
   msrv:
-    name: MSRV (1.90.0)
+    name: MSRV
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: "1.90.0"
+      # Read the version from Cargo.toml so it cannot drift from the
+      # declared MSRV, and pass it with + because rust-toolchain.toml
+      # would otherwise select the pinned development toolchain.
+      - name: Read minimum Rust version
+        id: msrv
+        shell: bash
+        run: |
+          version="$(sed -n 's/^rust-version = "\([^"]*\)".*$/\1/p' Cargo.toml)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install "${{ steps.msrv.outputs.version }}" --profile minimal --no-self-update
       - uses: Swatinem/rust-cache@v2
         with:
           key: msrv
-      - run: cargo check --all-targets --locked
+      - run: cargo "+${{ steps.msrv.outputs.version }}" check --all-targets --locked

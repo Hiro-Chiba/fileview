@@ -75,7 +75,14 @@ fn execute_bulk_rename(
         return Ok(());
     }
 
-    let targets: Vec<PathBuf> = state.selected_paths.iter().cloned().collect();
+    // Renaming the root would leave the tree pointing at a path that no
+    // longer exists, and SelectAll includes the root row.
+    let targets: Vec<PathBuf> = state
+        .selected_paths
+        .iter()
+        .filter(|path| **path != state.root)
+        .cloned()
+        .collect();
     let mut success_count = 0;
     let mut fail_count = 0;
 
@@ -188,6 +195,23 @@ pub fn update_bulk_rename_buffer(key: crossterm::event::KeyEvent, state: &mut Ap
 mod tests {
     use super::*;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn bulk_rename_skips_the_root_folder() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let root = temp.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("project.txt"), "content").unwrap();
+        let mut state = AppState::new(root.clone());
+        let mut navigator = TreeNavigator::new(&root, false).unwrap();
+        state.selected_paths.insert(root.clone());
+        state.selected_paths.insert(root.join("project.txt"));
+
+        execute_bulk_rename(&mut state, &mut navigator, "project*", "renamed*").unwrap();
+
+        assert!(root.exists());
+        assert!(root.join("renamed.txt").exists());
+    }
 
     #[test]
     fn test_apply_pattern_suffix_wildcard() {
