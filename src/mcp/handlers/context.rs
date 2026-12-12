@@ -205,7 +205,16 @@ pub fn compress_context_handler(
     success_result(output)
 }
 
+/// Dependencies of `file` that resolve to files inside `root`. Imports are
+/// written by the project, which is not trusted, so they must not lead the
+/// reader outside the root.
 fn find_file_dependencies(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
+    let mut deps = find_import_candidates(root, file);
+    deps.retain(|dep| crate::mcp::security::is_inside_root(root, dep));
+    deps
+}
+
+fn find_import_candidates(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
     let mut deps = Vec::new();
 
     let content = match fs::read_to_string(file) {
@@ -402,4 +411,60 @@ fn resolve_python_import(root: &Path, _file: &Path, module: &str) -> Option<std:
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A project in `<temp>/project` next to a secret in `<temp>/secret.txt`.
+    fn project_next_to_a_secret() -> (TempDir, std::path::PathBuf) {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(temp.path().join("secret.txt"), "TOP-SECRET").unwrap();
+        (temp, root)
+    }
+
+    #[test]
+    fn js_imports_that_climb_out_of_the_root_are_not_followed() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::write(root.join("src/util.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "import a from './util';\nimport s from '../../secret.txt';\n",
+        )
+        .unwrap();
+
+        let deps = find_file_dependencies(&root, &root.join("src/app.ts"));
+
+        assert_eq!(deps, vec![root.join("src/util.ts")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_through_a_symlink_out_of_the_root_are_not_followed() {
+        let (temp, root) = project_next_to_a_secret();
+        std::os::unix::fs::symlink(temp.path().join("secret.txt"), root.join("src/leak.ts"))
+            .unwrap();
+        fs::write(root.join("src/app.ts"), "import s from './leak';\n").unwrap();
+
+        assert!(find_file_dependencies(&root, &root.join("src/app.ts")).is_empty());
+    }
+
+    #[test]
+    fn smart_context_does_not_include_files_outside_the_root() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::write(
+            root.join("src/app.ts"),
+            "import s from '../../secret.txt';\n",
+        )
+        .unwrap();
+
+        let result = get_smart_context(&root, "src/app.ts", None, true, false);
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("TOP-SECRET"));
+    }
 }

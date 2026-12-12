@@ -221,7 +221,7 @@ fn build_dependency_graph(
 
             for import in imports {
                 if let Some(resolved) = resolve_import(root, path, &import, ext) {
-                    if resolved.exists() && resolved.starts_with(root) {
+                    if crate::mcp::security::is_inside_root(root, &resolved) {
                         let dep_idx = *node_indices.entry(resolved.clone()).or_insert_with(|| {
                             let idx = graph.add_node(resolved.clone());
                             index_to_path.insert(idx, resolved.clone());
