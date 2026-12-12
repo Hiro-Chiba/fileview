@@ -126,7 +126,10 @@ fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
 ///
 /// Uses a bounded counter with timestamp fallback to mitigate TOCTOU race conditions.
 fn get_unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
+    // exists() follows symlinks and reports a dangling link as free, and the
+    // copy would then write through it and replace the user's link.
+    let taken = |path: &Path| path.symlink_metadata().is_ok();
+    if !taken(path) {
         return path.to_path_buf();
     }
 
@@ -144,7 +147,7 @@ fn get_unique_path(path: &Path) -> PathBuf {
     for counter in 1..=1000 {
         let new_name = format!("{}_{}{}", stem, counter, ext);
         let new_path = parent.join(new_name);
-        if !new_path.exists() {
+        if !taken(&new_path) {
             return new_path;
         }
     }
@@ -206,9 +209,16 @@ fn copy_dir_contents(src: &Path, dest: &Path) -> anyhow::Result<()> {
         let src_path = entry.path();
         let dest_path = dest.join(entry.file_name());
 
-        if entry.file_type()?.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
             create_private_dir(&dest_path)?;
             copy_dir_contents(&src_path, &dest_path)?;
+        } else if cfg!(unix) && file_type.is_symlink() {
+            // fs::copy follows links, so a link to a folder failed halfway
+            // through the copy and a link to a file became a plain file.
+            // Windows keeps following links, because creating one there
+            // needs extra privileges.
+            copy_symlink(&src_path, &dest_path)?;
         } else {
             reserve_file(&dest_path)?;
             std::fs::copy(&src_path, &dest_path)?;
@@ -216,6 +226,16 @@ fn copy_dir_contents(src: &Path, dest: &Path) -> anyhow::Result<()> {
     }
     std::fs::set_permissions(dest, std::fs::metadata(src)?.permissions())?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn copy_symlink(src: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(src)?, dest)
+}
+
+#[cfg(not(unix))]
+fn copy_symlink(_src: &Path, _dest: &Path) -> std::io::Result<()> {
+    unreachable!("only called on unix")
 }
 
 #[cfg(test)]
@@ -376,8 +396,15 @@ mod tests {
         fs::create_dir(&dest).unwrap();
         symlink(&src, src.join("loop")).unwrap();
 
-        assert!(copy_to(&src, &dest).is_err());
-        assert!(!dest.join("source/loop/loop").exists());
+        let copy = copy_to(&src, &dest).unwrap();
+
+        let loop_link = copy.join("loop");
+        assert!(loop_link
+            .symlink_metadata()
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&loop_link).unwrap(), src);
     }
 
     #[test]
@@ -446,6 +473,46 @@ mod tests {
 
         assert!(error.to_string().contains("into itself"));
         assert!(child.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_a_folder_keeps_symlinks_as_links() {
+        let temp = TempDir::new().unwrap();
+        let project = temp.path().join("project");
+        fs::create_dir_all(project.join("releases/v1")).unwrap();
+        fs::write(project.join("file.txt"), "content").unwrap();
+        std::os::unix::fs::symlink("releases/v1", project.join("current")).unwrap();
+        std::os::unix::fs::symlink("file.txt", project.join("link.txt")).unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+
+        let copy = copy_to(&project, &dest).unwrap();
+
+        for name in ["current", "link.txt"] {
+            let link = copy.join(name);
+            assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+            assert_eq!(
+                fs::read_link(&link).unwrap(),
+                fs::read_link(project.join(name)).unwrap()
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copying_next_to_a_dangling_symlink_keeps_the_link() {
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("file.txt");
+        fs::write(&src, "content").unwrap();
+        let dest = temp.path().join("dest");
+        fs::create_dir(&dest).unwrap();
+        std::os::unix::fs::symlink("missing.txt", dest.join("file.txt")).unwrap();
+
+        let copy = copy_to(&src, &dest).unwrap();
+
+        assert_eq!(copy.file_name().unwrap(), "file_1.txt");
+        assert!(!dest.join("missing.txt").exists());
     }
 
     #[test]
