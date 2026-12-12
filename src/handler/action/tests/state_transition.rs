@@ -701,3 +701,56 @@ fn errors_outside_file_operations_still_propagate() {
 
     assert!(result.is_err());
 }
+
+#[test]
+fn the_root_row_cannot_be_deleted_renamed_or_cut() {
+    let temp = TempDir::new().unwrap();
+    std::fs::write(temp.path().join("file.txt"), "content").unwrap();
+
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    let root_row = Some(entries[0].path.clone());
+    assert_eq!(root_row.as_ref(), Some(&state.root));
+
+    for action in [
+        KeyAction::ConfirmDelete,
+        KeyAction::StartRename,
+        KeyAction::Cut,
+    ] {
+        call_handle_action!(
+            action,
+            &mut state,
+            &mut navigator,
+            &root_row,
+            &entries,
+            &context,
+            &mut text_preview,
+            &mut hex_preview,
+            &mut archive_preview
+        )
+        .unwrap();
+        assert!(matches!(state.mode, ViewMode::Browse));
+        assert!(state.message.as_ref().unwrap().starts_with("Cannot"));
+    }
+    assert!(state.clipboard.is_none());
+}
+
+#[test]
+fn selecting_the_root_with_other_rows_deletes_only_the_other_rows() {
+    let temp = TempDir::new().unwrap();
+    let file = temp.path().join("file.txt");
+    std::fs::write(&file, "content").unwrap();
+
+    let mut state = create_test_state(temp.path());
+    state.selected_paths.insert(temp.path().to_path_buf());
+    state.selected_paths.insert(file.clone());
+
+    let targets = crate::handler::key::create_delete_targets(&state, None);
+
+    assert_eq!(targets, vec![file]);
+}
