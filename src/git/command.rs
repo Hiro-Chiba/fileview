@@ -137,6 +137,7 @@ mod tests {
 
     /// A repository whose own config names programs that would create a
     /// marker file, with one committed file that is then modified.
+    #[cfg(unix)]
     fn hostile_repo(temp: &TempDir) -> std::path::PathBuf {
         let repo = temp.path().join("repo");
         let marker = temp.path().join("RAN");
