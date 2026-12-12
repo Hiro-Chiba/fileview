@@ -239,12 +239,13 @@ Closes #123
 1. All CI checks pass.
 2. At least one review approval.
 3. No merge conflicts.
-4. Squash merge into `main`.
+4. Merge into `main` with a merge commit.
 
 ### Merge Strategy
 
-- **Squash and merge**: collapse multiple commits into one on merge.
-- The merge commit message defaults to the PR title.
+- **Create a merge commit**: the commits of the PR are kept as they are, so
+  clean them up before asking for review.
+- The merge commit message defaults to `Merge pull request #N from ...`.
 
 ---
 
