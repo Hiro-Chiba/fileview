@@ -48,6 +48,7 @@ pub fn handle(
                 }
                 let total = paths.len();
                 let mut failed = Vec::new();
+                let mut left_behind = 0;
                 let mut first_error = None;
                 for src in paths {
                     let result = if is_cut {
@@ -62,8 +63,19 @@ pub fn handle(
                             }
                         }
                         Err(error) => {
+                            // The complete copy is already at the destination,
+                            // so pasting again would only add a second, partial
+                            // copy next to it.
+                            if error
+                                .downcast_ref::<crate::action::OriginalNotRemoved>()
+                                .is_some()
+                            {
+                                state.selected_paths.remove(&src);
+                                left_behind += 1;
+                            } else {
+                                failed.push(src);
+                            }
                             first_error.get_or_insert(error);
-                            failed.push(src);
                         }
                     }
                 }
@@ -72,17 +84,19 @@ pub fn handle(
                 match first_error {
                     None => state.set_message(format!("{verb} {total} item(s)")),
                     Some(error) => {
-                        let done = total - failed.len();
+                        let done = total - failed.len() - left_behind;
                         state.set_message(format!(
                             "{verb} {done} of {total} item(s). Failed: {error:#}"
                         ));
                         // Keep the failed items so the user can fix the cause
                         // and paste again.
-                        let clipboard = state.clipboard.get_or_insert_with(Default::default);
-                        if is_cut {
-                            clipboard.cut(failed);
-                        } else {
-                            clipboard.copy(failed);
+                        if !failed.is_empty() {
+                            let clipboard = state.clipboard.get_or_insert_with(Default::default);
+                            if is_cut {
+                                clipboard.cut(failed);
+                            } else {
+                                clipboard.copy(failed);
+                            }
                         }
                     }
                 }
