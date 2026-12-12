@@ -677,3 +677,41 @@ fn a_failed_item_in_a_cut_paste_stays_in_the_clipboard() {
     ));
     assert!(!state.selected_paths.contains(&present));
 }
+
+#[test]
+fn copying_a_folder_with_a_file_inside_it_copies_the_file_once() {
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path().join("dir");
+    let dest = temp.path().join("dest");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(dir.join("a.txt"), "content").unwrap();
+
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    let mut clipboard = crate::action::Clipboard::new();
+    clipboard.copy(vec![dir.join("a.txt"), dir.clone()]);
+    state.clipboard = Some(clipboard);
+
+    call_handle_action!(
+        KeyAction::Paste,
+        &mut state,
+        &mut navigator,
+        &Some(dest.clone()),
+        &entries,
+        &context,
+        &mut text_preview,
+        &mut hex_preview,
+        &mut archive_preview
+    )
+    .unwrap();
+
+    assert!(dest.join("dir/a.txt").exists());
+    assert!(!dest.join("a.txt").exists());
+    assert_eq!(state.message.as_deref(), Some("Pasted 1 item(s)"));
+}

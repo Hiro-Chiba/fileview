@@ -26,6 +26,9 @@ pub fn handle(
                     ClipboardContent::Copy(paths) => (false, paths),
                     ClipboardContent::Cut(paths) => (true, paths),
                 };
+                // An item inside another item travels with its parent. Moving
+                // it again fails as missing, and copying it again duplicates it.
+                let paths = without_nested(&paths);
                 let total = paths.len();
                 let mut failed = Vec::new();
                 let mut first_error = None;
@@ -84,15 +87,7 @@ pub fn handle(
             {
                 // A target inside another target goes to the trash with its
                 // parent, and trashing it again would fail as missing.
-                let roots: Vec<PathBuf> = targets
-                    .iter()
-                    .filter(|path| {
-                        !targets
-                            .iter()
-                            .any(|other| other != *path && path.starts_with(other))
-                    })
-                    .cloned()
-                    .collect();
+                let roots = without_nested(targets);
                 let total = roots.len();
                 let mut failures = 0;
                 let mut first_error = None;
@@ -143,4 +138,17 @@ pub fn handle(
         _ => {}
     }
     Ok(())
+}
+
+/// Keeps only the paths that are not inside another path in the list.
+fn without_nested(paths: &[PathBuf]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|path| {
+            !paths
+                .iter()
+                .any(|other| other != *path && path.starts_with(other))
+        })
+        .cloned()
+        .collect()
 }
