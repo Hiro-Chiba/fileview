@@ -53,7 +53,10 @@ The `--on-select` option executes shell commands. Security considerations:
 
 - Commands run through `sh -c` with your permissions
 - `{path}`, `{dir}`, `{name}`, `{stem}`, and `{ext}` are replaced with values
-  escaped using single-quote wrapping
+  escaped using single-quote wrapping, in a single pass, so text inside a file
+  name is never expanded again
+- Write placeholders without quotes around them. `"{path}"` puts the escaped
+  value inside double quotes, where `$(...)` in a file name would run
 - Do NOT use with untrusted command strings
 - Equivalent to running commands manually in terminal
 
