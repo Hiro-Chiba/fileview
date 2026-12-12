@@ -9,7 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.2.0] - 2026-12-12
 
-FileView 3.2.0 makes file operations safer. A failed copy, move, or delete no longer closes FileView, and partial failures, symlinks, and moves to other drives are handled. The minimum supported Rust version is now 1.91.
+FileView 3.2.0 makes file operations safer and closes several ways an untrusted folder could run code or leak files. A failed copy, move, or delete no longer closes FileView, and partial failures, symlinks, and moves to other drives are handled. The minimum supported Rust version is now 1.91.
+
+### Security
+
+- Opening a folder that comes with its own `.git/config` or `.git/hooks`, such as one unpacked from an archive, could run programs named there, because FileView runs `git status` and `git diff` on its own. These automatic calls now turn off `core.fsmonitor`, hooks, the repository's own filters and signing programs, external diff and textconv drivers, index writes, lazy fetches, and checks inside submodules. Staging and the MCP commit tools still use the repository's config, as described in `docs/SECURITY.md`.
+- `--on-select` expanded placeholders such as `{name}` again inside values it had already inserted, so a crafted file name could break out of the quoting and run a command. Placeholders are now expanded in a single pass.
+- The MCP `get_smart_context`, `get_import_tree`, and dependency graph tools followed imports and test file names out of the project root, through `..`, absolute module paths, or symlinks, and could return the contents of files outside it. They now stay inside the root.
 
 ### Fixed
 
@@ -21,12 +27,14 @@ FileView 3.2.0 makes file operations safer. A failed copy, move, or delete no lo
 - Moving to another drive, such as a USB drive, works. The item is copied first and the original is removed only after the copy is complete. Read-only subfolders no longer leave the original half removed.
 - Copies never overwrite a file or folder that appeared at the destination in the meantime, and a failed copy leaves nothing behind. A private folder stays private while it is copied, and copies keep using fast APFS clones on macOS.
 - Symlinks are copied and moved as links instead of as the files they point to. On Windows, moving a link to another drive is refused, because creating links there needs extra privileges.
+- When a folder moved to another drive is fully copied but the original cannot be fully removed, the item no longer goes back into the clipboard, so pasting again does not create a partial `name_1` copy.
+- `fv --watch` no longer returns right away for a file created just before the watch started. macOS can report that creation late, and such reports are now recognized and ignored.
 
 ### Changed
 
 - The minimum supported Rust version is 1.91, because notify 9 requires it.
-- `fv watch` reports every watched path as changed when the file watcher says events may have been missed.
-- Dependencies are updated, including notify 9, notify-debouncer-mini 0.8, resvg 0.50, and serde_json 1.0.157 for the RustSec advisories. The release binary is about 83 KB larger (6.89 MB instead of 6.81 MB on macOS ARM64).
+- `fv --watch` reports every watched path as changed when the file watcher says events may have been missed.
+- Dependencies are updated, including notify 9, notify-debouncer-mini 0.8, ratatui-image 12, resvg 0.50, and serde_json 1.0.157 for the RustSec advisories. The release binary is about 83 KB larger (6.89 MB instead of 6.81 MB on macOS ARM64).
 
 ## [3.1.2] - 2026-10-25
 
