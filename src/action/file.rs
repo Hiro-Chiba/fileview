@@ -119,7 +119,12 @@ fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
     let is_link = src
         .symlink_metadata()
         .is_ok_and(|m| m.file_type().is_symlink());
-    if cfg!(unix) && is_link {
+    if is_link && !cfg!(unix) {
+        // Recreating a link needs extra privileges on Windows, and copying
+        // would turn the link into a full copy of what it points to.
+        anyhow::bail!("Moving a link to another drive is not supported here");
+    }
+    if is_link {
         // A moved link should stay a link. copy_new would follow it and turn
         // it into a copy of whatever it points to.
         copy_symlink(src, dest)?;
