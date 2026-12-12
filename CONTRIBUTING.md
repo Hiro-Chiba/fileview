@@ -23,8 +23,9 @@ conventions used when working on the project.
 - cargo
 - Git
 
-Use the current stable Rust toolchain for the checks below to match CI. CI also
-checks compilation with the minimum supported Rust version, 1.90.0.
+`rust-toolchain.toml` pins the Rust version that CI, releases, and local
+`cargo` commands use, so the checks below match CI without extra setup. CI
+also checks compilation with the minimum supported Rust version, 1.90.0.
 
 ### Build
 

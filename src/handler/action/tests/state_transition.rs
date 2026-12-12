@@ -635,6 +635,74 @@ fn test_start_new_dir() {
 }
 
 #[test]
+fn creating_an_existing_file_reports_the_error_instead_of_quitting() {
+    let temp = TempDir::new().unwrap();
+    std::fs::write(temp.path().join("taken.txt"), "keep me").unwrap();
+
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    let focused = Some(temp.path().to_path_buf());
+
+    for action in [
+        KeyAction::StartNewFile,
+        KeyAction::ConfirmInput {
+            value: "taken.txt".to_string(),
+        },
+    ] {
+        let result = call_handle_action!(
+            action,
+            &mut state,
+            &mut navigator,
+            &focused,
+            &entries,
+            &context,
+            &mut text_preview,
+            &mut hex_preview,
+            &mut archive_preview
+        );
+        assert!(matches!(result, Ok(ActionResult::Continue)));
+    }
+
+    assert!(state.message.as_ref().unwrap().starts_with("Failed:"));
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("taken.txt")).unwrap(),
+        "keep me"
+    );
+}
+
+#[test]
+fn errors_outside_file_operations_still_propagate() {
+    let temp = TempDir::new().unwrap();
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    std::fs::remove_dir(temp.path()).unwrap();
+
+    let result = call_handle_action!(
+        KeyAction::Refresh,
+        &mut state,
+        &mut navigator,
+        &None,
+        &entries,
+        &context,
+        &mut text_preview,
+        &mut hex_preview,
+        &mut archive_preview
+    );
+
+    assert!(result.is_err());
+}
+
+#[test]
 fn the_root_row_cannot_be_deleted_renamed_or_cut() {
     let temp = TempDir::new().unwrap();
     std::fs::write(temp.path().join("file.txt"), "content").unwrap();
