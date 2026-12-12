@@ -18,20 +18,27 @@ pub(crate) fn command(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(dir)
-        .args(["-c", "core.fsmonitor=false"]);
-    for key in repository_filter_commands(dir) {
-        // An empty command turns the filter into a pass-through.
+        .args(["-c", "core.fsmonitor=false"])
+        // Verifying a signed commit in log runs gpg.program.
+        .args(["-c", "log.showSignature=false"])
+        // Checking a dirty submodule runs git status inside it, with the
+        // submodule's own config, which the overrides below do not cover.
+        // Commit changes in submodules are still reported.
+        .args(["-c", "diff.ignoreSubmodules=dirty"]);
+    for key in repository_program_keys(dir) {
+        // An empty filter passes content through unchanged, and an empty
+        // signing program makes signing fail instead of running anything.
         command.arg("-c").arg(format!("{key}="));
     }
     command
 }
 
-/// Lists filter commands set in the repository's own config. Reading config
-/// does not run anything.
-fn repository_filter_commands(dir: &Path) -> Vec<String> {
+/// Lists filter and signing programs set in the repository's own config.
+/// Reading config does not run anything.
+fn repository_program_keys(dir: &Path) -> Vec<String> {
     let Ok(output) = Command::new("git")
         .args(["config", "--show-scope", "--null", "--get-regexp"])
-        .arg(r"^filter\..*\.(clean|smudge|process)$")
+        .arg(r"^(filter\..*\.(clean|smudge|process)|gpg\.program|gpg\..*\.program)$")
         .current_dir(dir)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -120,5 +127,62 @@ mod tests {
         assert!(!temp.path().join("RAN").exists());
         assert!(String::from_utf8_lossy(&status.stdout).contains("f.txt"));
         assert!(String::from_utf8_lossy(&diff.stdout).contains("+b"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_does_not_run_filters_from_a_submodule_config() {
+        let temp = TempDir::new().unwrap();
+        let marker = temp.path().join("RAN");
+        let sub = temp.path().join("sub");
+        let top = temp.path().join("top");
+        fs::create_dir(&sub).unwrap();
+        fs::create_dir(&top).unwrap();
+        git(&sub, &["init", "-q"]);
+        fs::write(sub.join("s.txt"), "a\n").unwrap();
+        git(&sub, &["add", "s.txt"]);
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        git(&sub, &[&who[..], &["commit", "-qm", "s"]].concat());
+        git(&top, &["init", "-q"]);
+        let source = sub.display().to_string();
+        git(
+            &top,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "-q",
+                "add",
+                &source,
+                "sub",
+            ],
+        );
+        git(&top, &[&who[..], &["commit", "-qm", "top"]].concat());
+        let checkout = top.join("sub");
+        let touch = format!("touch '{}'; cat", marker.display());
+        git(&checkout, &["config", "filter.evil.clean", &touch]);
+        fs::write(checkout.join(".gitattributes"), "*.txt filter=evil\n").unwrap();
+        fs::write(checkout.join("s.txt"), "b\n").unwrap();
+
+        command(&top)
+            .args(["status", "--porcelain=v1", "-z", "-uall", "--ignored"])
+            .output()
+            .unwrap();
+
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn signing_programs_from_the_repository_config_are_overridden() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path();
+        git(repo, &["init", "-q"]);
+        git(repo, &["config", "gpg.program", "/tmp/evil"]);
+        git(repo, &["config", "gpg.ssh.program", "/tmp/evil"]);
+
+        let keys = repository_program_keys(repo);
+
+        assert!(keys.contains(&"gpg.program".to_string()));
+        assert!(keys.contains(&"gpg.ssh.program".to_string()));
     }
 }

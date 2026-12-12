@@ -18,10 +18,12 @@ fileview (fv) is a file browser that runs with the user's permissions.
 
 fileview runs `git status` on any folder it opens, so a folder unpacked from an
 archive can bring its own `.git/config`. Git would normally run programs named
-there. fileview turns off `core.fsmonitor` and the clean, smudge, and process
-filters set in the repository's own config, and runs `diff` and `log` with
-`--no-ext-diff` and `--no-textconv`. Filters set in your global config, such as
-Git LFS, still apply. Git hooks are not run by these commands, but they do run
+there. fileview turns off `core.fsmonitor`, signature checks in `log`, and the
+filters and signing programs set in the repository's own config. It does not
+look inside submodules for uncommitted changes, because that would run git with
+the submodule's config, and it runs `diff` and `log` with `--no-ext-diff` and
+`--no-textconv`. Filters set in your global config, such as Git LFS, still
+apply. Git hooks are not run by these commands, but they do run
 for the MCP server's `create_commit`, as described below.
 
 ## Lua Plugins
