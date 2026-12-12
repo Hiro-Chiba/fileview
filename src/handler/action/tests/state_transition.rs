@@ -715,3 +715,83 @@ fn copying_a_folder_with_a_file_inside_it_copies_the_file_once() {
     assert!(!dest.join("a.txt").exists());
     assert_eq!(state.message.as_deref(), Some("Pasted 1 item(s)"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_reached_through_a_selected_folder_link_is_still_moved() {
+    let temp = TempDir::new().unwrap();
+    let target = temp.path().join("target");
+    let dest = temp.path().join("dest");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(&dest).unwrap();
+    std::fs::write(target.join("a.txt"), "content").unwrap();
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let mut state = create_test_state(temp.path());
+    let mut navigator = create_test_navigator(temp.path());
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    let mut clipboard = crate::action::Clipboard::new();
+    clipboard.cut(vec![link.clone(), link.join("a.txt")]);
+    state.clipboard = Some(clipboard);
+
+    call_handle_action!(
+        KeyAction::Paste,
+        &mut state,
+        &mut navigator,
+        &Some(dest.clone()),
+        &entries,
+        &context,
+        &mut text_preview,
+        &mut hex_preview,
+        &mut archive_preview
+    )
+    .unwrap();
+
+    assert_eq!(state.message.as_deref(), Some("Moved 2 item(s)"));
+    assert!(dest.join("a.txt").exists());
+    assert!(dest
+        .join("link")
+        .symlink_metadata()
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn a_cut_that_contains_the_open_folder_is_kept_but_not_moved() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("project");
+    std::fs::create_dir(&root).unwrap();
+    let mut state = create_test_state(&root);
+    let mut navigator = create_test_navigator(&root);
+    let entries = create_test_entries(&mut navigator);
+    let context = ActionContext::default();
+    let mut text_preview: Option<TextPreview> = None;
+    let mut hex_preview: Option<HexPreview> = None;
+    let mut archive_preview: Option<ArchivePreview> = None;
+    let mut clipboard = crate::action::Clipboard::new();
+    clipboard.cut(vec![temp.path().to_path_buf()]);
+    state.clipboard = Some(clipboard);
+
+    call_handle_action!(
+        KeyAction::Paste,
+        &mut state,
+        &mut navigator,
+        &Some(root.clone()),
+        &entries,
+        &context,
+        &mut text_preview,
+        &mut hex_preview,
+        &mut archive_preview
+    )
+    .unwrap();
+
+    assert!(root.exists());
+    assert!(state.message.as_ref().unwrap().starts_with("Cannot move"));
+    assert!(state.clipboard.as_ref().unwrap().is_cut());
+}

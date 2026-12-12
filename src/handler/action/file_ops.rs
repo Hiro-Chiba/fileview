@@ -28,7 +28,24 @@ pub fn handle(
                 };
                 // An item inside another item travels with its parent. Moving
                 // it again fails as missing, and copying it again duplicates it.
-                let paths = without_nested(&paths);
+                let mut paths = without_nested(&paths);
+                // The clipboard outlives tab switches, so a cut folder may
+                // now be the open root or contain it. Moving it would leave
+                // the tree pointing at a path that no longer exists.
+                if is_cut {
+                    let root = state.root.clone();
+                    let original = paths.clone();
+                    paths.retain(|path| !root.starts_with(path));
+                    if paths.is_empty() {
+                        // The cut is still valid from another tab.
+                        state
+                            .clipboard
+                            .get_or_insert_with(Default::default)
+                            .cut(original);
+                        state.set_message("Cannot move the folder fileview is showing");
+                        return Ok(());
+                    }
+                }
                 let total = paths.len();
                 let mut failed = Vec::new();
                 let mut first_error = None;
@@ -140,15 +157,24 @@ pub fn handle(
     Ok(())
 }
 
-/// Keeps only the paths that are not inside another path in the list.
+/// Keeps only the paths that are not inside another path in the list, deepest
+/// first.
+// Only a real folder carries its contents along. A symlink to a folder is
+// moved or trashed as the link itself, so paths reached through it stay, and
+// they go first because the path through the link stops working once the
+// link has moved.
 fn without_nested(paths: &[PathBuf]) -> Vec<PathBuf> {
-    paths
+    let mut kept: Vec<PathBuf> = paths
         .iter()
         .filter(|path| {
-            !paths
-                .iter()
-                .any(|other| other != *path && path.starts_with(other))
+            !paths.iter().any(|other| {
+                other != *path
+                    && path.starts_with(other)
+                    && other.symlink_metadata().is_ok_and(|m| m.is_dir())
+            })
         })
         .cloned()
-        .collect()
+        .collect();
+    kept.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    kept
 }
