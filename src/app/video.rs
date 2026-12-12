@@ -218,13 +218,24 @@ fn parse_frame_rate(fps_str: &str) -> Option<f32> {
     (rate.is_finite() && rate > 0.0).then_some(rate)
 }
 
+/// Where the thumbnail of `video` is kept.
+// Not the shared temp folder: on Linux anyone can create files in /tmp, so a
+// planted symlink with the predictable name would make ffmpeg's `-y`
+// overwrite the file it points to.
+fn thumbnail_path(video: &Path) -> anyhow::Result<PathBuf> {
+    let cache = dirs::cache_dir()
+        .ok_or_else(|| anyhow::anyhow!("cache dir unavailable on this platform"))?;
+    let dir = cache.join("fileview").join("thumbnails");
+    std::fs::create_dir_all(&dir)?;
+    let hash = simple_hash(video.to_string_lossy().as_bytes());
+    Ok(dir.join(format!("{:x}.png", hash)))
+}
+
 /// Extract a thumbnail frame from a video at 1 second
 pub fn extract_thumbnail(path: &Path) -> anyhow::Result<PathBuf> {
     let ffmpeg = find_ffmpeg().ok_or_else(|| anyhow::anyhow!("ffmpeg not found"))?;
 
-    let temp_dir = std::env::temp_dir();
-    let hash = simple_hash(path.to_string_lossy().as_bytes());
-    let temp_path = temp_dir.join(format!("fv_thumb_{:x}.png", hash));
+    let temp_path = thumbnail_path(path)?;
 
     // If thumbnail already exists and is recent, reuse it
     if temp_path.exists() {
@@ -294,6 +305,14 @@ fn simple_hash(bytes: &[u8]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnails_are_kept_in_the_user_cache_folder() {
+        let path = thumbnail_path(Path::new("/videos/clip.mp4")).unwrap();
+
+        assert!(path.starts_with(dirs::cache_dir().unwrap().join("fileview")));
+        assert!(!path.starts_with(std::env::temp_dir()));
+    }
 
     #[test]
     fn test_is_video_file() {
