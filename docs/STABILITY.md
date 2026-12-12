@@ -11,6 +11,18 @@ release since 2.0 follows [Semantic Versioning](https://semver.org/).
 - **Major** (`X.0.0`) may change or remove behavior that worked before, and the
   changelog explains how to upgrade.
 
+Some cases come up often enough to settle here.
+
+- Dependency updates, including security fixes, are patch releases.
+- A fix that changes visible behavior is still a patch release when the old
+  behavior was a bug.
+- Raising the minimum supported Rust version in `Cargo.toml` is a minor
+  release.
+- Updating the development toolchain in `rust-toolchain.toml` does not affect
+  users and does not need a release on its own. Move it only to a stable Rust
+  release that came out at least seven days earlier, so that point releases
+  fixing early regressions have time to appear.
+
 Only the latest release receives fixes, including security fixes.
 
 ## Release Gate
