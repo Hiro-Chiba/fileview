@@ -65,7 +65,7 @@ serde_json = "1.0"
 arboard = { version = "3.4", default-features = false, optional = true }
 resvg = { version = "0.50", default-features = false, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-ratatui-image = { version = "11.0.2", default-features = false, features = ["crossterm"] }
+ratatui-image = { version = "12.0.0", default-features = false, features = ["crossterm"] }
 nucleo-matcher = "0.3"
 notify = "9.0"
 notify-debouncer-mini = "0.8"
