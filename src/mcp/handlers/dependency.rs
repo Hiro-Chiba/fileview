@@ -20,6 +20,8 @@ pub fn get_dependency_graph(root: &Path, path: &str, depth: Option<usize>) -> To
     let max_depth = depth.unwrap_or(2);
 
     let (graph, node_indices, _) = build_dependency_graph(root, &canonical, max_depth);
+    // Nodes hold canonical paths, while the root may not be canonical.
+    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
 
     if graph.node_count() == 0 {
         return success_result(format!("No dependencies found for {}", path));
@@ -40,7 +42,8 @@ pub fn get_dependency_graph(root: &Path, path: &str, depth: Option<usize>) -> To
     result.push_str("Dependencies:\n");
     for (path, &node_idx) in &node_indices {
         let rel_path = path
-            .strip_prefix(root)
+            .strip_prefix(&root_canonical)
+            .or_else(|_| path.strip_prefix(root))
             .unwrap_or(path)
             .display()
             .to_string();
@@ -50,7 +53,7 @@ pub fn get_dependency_graph(root: &Path, path: &str, depth: Option<usize>) -> To
             .filter_map(|neighbor| {
                 graph
                     .node_weight(neighbor)
-                    .map(|p| p.strip_prefix(root).unwrap_or(p).display().to_string())
+                    .map(|p| relative_display(root, &root_canonical, p))
             })
             .collect();
 
@@ -90,7 +93,9 @@ pub fn get_import_tree(root: &Path, path: &str) -> ToolCallResult {
     for import in &imports {
         result.push_str(&format!("  {}\n", import));
 
-        if let Some(resolved) = resolve_import(root, &canonical, import, ext) {
+        if let Some(resolved) = resolve_import(root, &canonical, import, ext)
+            .filter(|resolved| crate::mcp::security::is_inside_root(root, resolved))
+        {
             let rel_path = resolved
                 .strip_prefix(root)
                 .unwrap_or(&resolved)
@@ -137,13 +142,14 @@ pub fn find_circular_deps(root: &Path, path: Option<&str>) -> ToolCallResult {
         cycles.len()
     ));
 
+    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for (i, cycle) in cycles.iter().enumerate() {
         result.push_str(&format!("Cycle {}:\n", i + 1));
 
         let paths: Vec<String> = cycle
             .iter()
             .filter_map(|&idx| index_to_path.get(&idx))
-            .map(|p| p.strip_prefix(root).unwrap_or(p).display().to_string())
+            .map(|p| relative_display(root, &root_canonical, p))
             .collect();
 
         for path in &paths {
@@ -221,7 +227,11 @@ fn build_dependency_graph(
 
             for import in imports {
                 if let Some(resolved) = resolve_import(root, path, &import, ext) {
-                    if resolved.exists() && resolved.starts_with(root) {
+                    // The canonical path is both what gets read and the node
+                    // key, so `./a` and `../src/a` become one node.
+                    if let Some(resolved) =
+                        crate::mcp::security::canonical_inside_root(root, &resolved)
+                    {
                         let dep_idx = *node_indices.entry(resolved.clone()).or_insert_with(|| {
                             let idx = graph.add_node(resolved.clone());
                             index_to_path.insert(idx, resolved.clone());
@@ -446,4 +456,13 @@ fn resolve_go_import(_root: &Path, _import: &str) -> Option<PathBuf> {
     // Go imports are typically external packages
     // Local imports would need module path resolution
     None
+}
+
+/// `path` relative to the root, whether it is held in canonical form or not.
+fn relative_display(root: &Path, root_canonical: &Path, path: &Path) -> String {
+    path.strip_prefix(root_canonical)
+        .or_else(|_| path.strip_prefix(root))
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }

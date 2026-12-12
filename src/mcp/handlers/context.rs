@@ -81,7 +81,11 @@ pub fn get_smart_context(
     }
 
     if include_tests && budget.remaining(total_tokens) > 100 {
-        if let Some(test_path) = find_related_test(root, &canonical) {
+        // Test files are found by name in the project, so a symlink named
+        // like a test must not lead outside the root either.
+        if let Some(test_path) = find_related_test(root, &canonical)
+            .and_then(|path| crate::mcp::security::canonical_inside_root(root, &path))
+        {
             if let Ok(test_content) = fs::read_to_string(&test_path) {
                 let test_tokens = estimate_tokens(&test_content);
                 let test_content = if test_tokens > budget.tests_reserve {
@@ -205,7 +209,17 @@ pub fn compress_context_handler(
     success_result(output)
 }
 
+/// Dependencies of `file` that resolve to files inside `root`. Imports are
+/// written by the project, which is not trusted, so they must not lead the
+/// reader outside the root.
 fn find_file_dependencies(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
+    find_import_candidates(root, file)
+        .iter()
+        .filter_map(|dep| crate::mcp::security::canonical_inside_root(root, dep))
+        .collect()
+}
+
+fn find_import_candidates(root: &Path, file: &Path) -> Vec<std::path::PathBuf> {
     let mut deps = Vec::new();
 
     let content = match fs::read_to_string(file) {
@@ -402,4 +416,110 @@ fn resolve_python_import(root: &Path, _file: &Path, module: &str) -> Option<std:
     }
 
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    /// A project in `<temp>/project` next to a secret in `<temp>/secret.txt`.
+    fn project_next_to_a_secret() -> (TempDir, std::path::PathBuf) {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(temp.path().join("secret.txt"), "TOP-SECRET").unwrap();
+        (temp, root)
+    }
+
+    #[test]
+    fn js_imports_that_climb_out_of_the_root_are_not_followed() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::write(root.join("src/util.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "import a from './util';\nimport s from '../../secret.txt';\n",
+        )
+        .unwrap();
+
+        let deps = find_file_dependencies(&root, &root.join("src/app.ts"));
+
+        assert_eq!(deps, vec![root.join("src/util.ts").canonicalize().unwrap()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imports_through_a_symlink_out_of_the_root_are_not_followed() {
+        let (temp, root) = project_next_to_a_secret();
+        std::os::unix::fs::symlink(temp.path().join("secret.txt"), root.join("src/leak.ts"))
+            .unwrap();
+        fs::write(root.join("src/app.ts"), "import s from './leak';\n").unwrap();
+
+        assert!(find_file_dependencies(&root, &root.join("src/app.ts")).is_empty());
+    }
+
+    #[test]
+    fn smart_context_does_not_include_files_outside_the_root() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::write(
+            root.join("src/app.ts"),
+            "import s from '../../secret.txt';\n",
+        )
+        .unwrap();
+
+        let result = get_smart_context(&root, "src/app.ts", None, true, false);
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("TOP-SECRET"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_test_file_linked_outside_the_root_is_not_read() {
+        let (temp, root) = project_next_to_a_secret();
+        fs::write(root.join("src/app.ts"), "export const a = 1;\n").unwrap();
+        std::os::unix::fs::symlink(temp.path().join("secret.txt"), root.join("src/app.test.ts"))
+            .unwrap();
+
+        let result = get_smart_context(&root, "src/app.ts", None, false, true);
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("TOP-SECRET"));
+    }
+
+    #[test]
+    fn the_import_tree_does_not_show_files_outside_the_root() {
+        let (temp, root) = project_next_to_a_secret();
+        fs::write(temp.path().join("outside.ts"), "export const b = 2;").unwrap();
+        fs::write(root.join("src/app.ts"), "import b from '../../outside';\n").unwrap();
+
+        // The MCP server may hold the root in canonical form.
+        let root = root.canonicalize().unwrap();
+        let result = crate::mcp::handlers::dependency::get_import_tree(&root, "src/app.ts");
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(!text.contains("outside.ts"), "{text}");
+    }
+
+    // The dependency graph is part of the `ai` feature.
+    #[cfg(feature = "ai")]
+    #[test]
+    fn the_dependency_graph_merges_paths_to_the_same_file() {
+        let (_temp, root) = project_next_to_a_secret();
+        fs::create_dir(root.join("lib")).unwrap();
+        fs::write(root.join("src/a.ts"), "export const a = 1;").unwrap();
+        fs::write(
+            root.join("src/app.ts"),
+            "import a from './a';\nimport b from '../lib/b';\n",
+        )
+        .unwrap();
+        fs::write(root.join("lib/b.ts"), "import a from '../src/a';\n").unwrap();
+        let root = root.canonicalize().unwrap();
+
+        let result =
+            crate::mcp::handlers::dependency::get_dependency_graph(&root, "src/app.ts", Some(3));
+
+        let text = serde_json::to_string(&result).unwrap();
+        assert!(text.contains("Nodes: 3"), "{text}");
+    }
 }

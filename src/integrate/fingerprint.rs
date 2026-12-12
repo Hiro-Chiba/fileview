@@ -15,7 +15,6 @@
 //!   a git work tree.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Languages we can detect from a single marker file.
@@ -314,10 +313,9 @@ fn newest_mtime_seconds(root: &Path) -> Option<u64> {
 }
 
 fn git_dirty_count(root: &Path) -> Option<usize> {
-    let output = Command::new("git")
-        .args(["-C"])
-        .arg(root)
+    let output = crate::git::command(root)
         .args(["status", "--porcelain"])
+        .args(crate::git::STATUS_ARGS)
         .output()
         .ok()?;
     if !output.status.success() {

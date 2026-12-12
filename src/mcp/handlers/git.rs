@@ -1,7 +1,6 @@
 //! Git operation handlers
 
 use std::path::Path;
-use std::process::Command;
 
 use super::{error_result, success_result, ToolCallResult};
 use crate::git::{get_diff, DiffLine, GitStatus};
@@ -19,9 +18,9 @@ pub fn get_git_status(root: &Path) -> ToolCallResult {
         output.push_str(&format!("Branch: {}\n\n", branch));
     }
 
-    let git_output = Command::new("git")
+    let git_output = crate::git::command(root)
         .args(["status", "--porcelain=v1", "-uall"])
-        .current_dir(root)
+        .args(crate::git::STATUS_ARGS)
         .output();
 
     match git_output {
@@ -113,6 +112,7 @@ pub fn git_log(root: &Path, limit: Option<usize>, path: Option<&str>) -> ToolCal
         format!("-{}", limit),
         "--pretty=format:%h|%an|%ar|%s".to_string(),
     ];
+    args.extend(crate::git::DIFF_ARGS.iter().map(|arg| arg.to_string()));
 
     // Security: Validate path if specified
     if let Some(p) = path {
@@ -123,7 +123,7 @@ pub fn git_log(root: &Path, limit: Option<usize>, path: Option<&str>) -> ToolCal
         args.push(p.to_string());
     }
 
-    let output = Command::new("git").args(&args).current_dir(root).output();
+    let output = crate::git::command(root).args(&args).output();
 
     match output {
         Ok(o) if o.status.success() => {
@@ -171,7 +171,7 @@ pub fn stage_files(root: &Path, paths: &[&str]) -> ToolCallResult {
         a
     };
 
-    let output = Command::new("git").args(&args).current_dir(root).output();
+    let output = crate::git::trusted_command(root).args(&args).output();
 
     match output {
         Ok(o) if o.status.success() => {
@@ -195,9 +195,8 @@ pub fn create_commit(root: &Path, message: &str) -> ToolCallResult {
         return error_result("Commit message cannot be empty");
     }
 
-    let output = Command::new("git")
+    let output = crate::git::trusted_command(root)
         .args(["commit", "-m", message])
-        .current_dir(root)
         .output();
 
     match output {
@@ -223,6 +222,7 @@ pub fn create_commit(root: &Path, message: &str) -> ToolCallResult {
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Command;
     use tempfile::tempdir;
 
     fn git_available() -> bool {

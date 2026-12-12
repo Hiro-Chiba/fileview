@@ -21,11 +21,11 @@ pub(super) fn find_git_executable() -> Option<&'static Path> {
 }
 
 pub fn stage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
-    let git = find_git_executable().ok_or_else(|| anyhow::anyhow!("git not found"))?;
+    find_git_executable().ok_or_else(|| anyhow::anyhow!("git not found"))?;
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let output = Command::new(git)
+    let output = super::trusted_command(repo_root)
         .args(["add", "--"])
         .arg(relative)
         .current_dir(repo_root)
@@ -40,11 +40,11 @@ pub fn stage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
 }
 
 pub fn unstage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
-    let git = find_git_executable().ok_or_else(|| anyhow::anyhow!("git not found"))?;
+    find_git_executable().ok_or_else(|| anyhow::anyhow!("git not found"))?;
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let output = Command::new(git)
+    let output = super::trusted_command(repo_root)
         .args(["reset", "HEAD", "--"])
         .arg(relative)
         .current_dir(repo_root)
@@ -60,15 +60,16 @@ pub fn unstage(repo_root: &Path, file: &Path) -> anyhow::Result<()> {
 
 /// Returns false when the file is not staged or not in a git repo.
 pub fn is_staged(repo_root: &Path, file: &Path) -> bool {
-    let git = match find_git_executable() {
-        Some(g) => g,
-        None => return false,
-    };
+    if find_git_executable().is_none() {
+        return false;
+    }
 
     let relative = file.strip_prefix(repo_root).unwrap_or(file);
 
-    let output = Command::new(git)
-        .args(["diff", "--cached", "--name-only", "--"])
+    let output = super::command(repo_root)
+        .args(["diff", "--cached", "--name-only"])
+        .args(super::DIFF_ARGS)
+        .arg("--")
         .arg(relative)
         .current_dir(repo_root)
         .output();
