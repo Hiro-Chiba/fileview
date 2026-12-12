@@ -3,7 +3,7 @@
 //! Lets a script (or an AI agent via shell) wait for one or more files to be
 //! modified externally, then return the changed paths. Used to detect stale
 //! reads in long-running sessions: the AI takes a snapshot, runs analysis,
-//! then asks `fv --watch <file> --timeout-secs 1` right before applying a
+//! then asks `fv --watch <file> --watch-timeout-secs 1` right before applying a
 //! patch. If the file moved underneath, the watch returns and the agent
 //! refreshes its read instead of overwriting fresh edits.
 

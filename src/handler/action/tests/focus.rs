@@ -1,4 +1,4 @@
-//! Focus Management Tests (Phase 14)
+//! Focus Management Tests
 
 use tempfile::TempDir;
 

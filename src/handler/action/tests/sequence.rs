@@ -1,4 +1,4 @@
-//! Sequence Tests (Phase 13.3)
+//! Sequence Tests
 
 use tempfile::TempDir;
 

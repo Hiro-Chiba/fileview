@@ -891,7 +891,7 @@ mod preview_tests {
 }
 
 // =============================================================================
-// Fullscreen Preview Bug Test (The bug we just fixed)
+// Fullscreen Preview Regression Tests
 // =============================================================================
 
 mod fullscreen_preview_tests {
@@ -2028,7 +2028,7 @@ mod drag_and_drop_tests {
 }
 
 // =============================================================================
-// Image Preview Comprehensive Tests (Phase 15.8.4)
+// Image Preview Comprehensive Tests
 // =============================================================================
 
 #[cfg(unix)]
@@ -3481,7 +3481,7 @@ mod terminal_detection_tests {
 }
 
 // =============================================================================
-// Shell Integration Tests (Phase 17.1)
+// Shell Integration Tests
 // =============================================================================
 
 mod shell_integration_tests {
@@ -5946,7 +5946,7 @@ mod theme_integration_tests {
 }
 
 // =============================================================================
-// Custom Preview Integration Tests (Phase 5)
+// Custom Preview Integration Tests
 // =============================================================================
 
 #[cfg(unix)]

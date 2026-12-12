@@ -46,7 +46,6 @@ pub fn handle(
             }
         }
         KeyAction::ExpandAll => {
-            // Depth is capped to avoid expanding huge trees.
             // The depth limit keeps expand all from building a huge tree.
             let entries_to_expand: Vec<_> = entries
                 .iter()

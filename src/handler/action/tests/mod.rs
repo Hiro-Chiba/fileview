@@ -2,10 +2,10 @@
 //!
 //! Split into sibling modules by category for navigability:
 //! - [`basic`]: smoke tests for individual actions
-//! - [`state_transition`]: bug fixes captured as regression tests (Phase 13.2)
-//! - [`sequence`]: multi-step user workflows (Phase 13.3)
-//! - [`edge_cases`]: boundary conditions (Phase 13.4)
-//! - [`focus`]: focus toggle and focus-aware behavior (Phase 14)
+//! - [`state_transition`]: bug fixes captured as regression tests
+//! - [`sequence`]: multi-step user workflows
+//! - [`edge_cases`]: boundary conditions
+//! - [`focus`]: focus toggle and focus-aware behavior
 //! - [`scroll_bounds`]: preview scroll bounds (v1.9.2)
 
 #![allow(clippy::module_inception, unused_imports)]
