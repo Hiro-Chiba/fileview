@@ -240,8 +240,7 @@ pub fn extract_thumbnail(path: &Path) -> anyhow::Result<PathBuf> {
         }
     }
 
-    // ffmpeg -y -i <input> -vframes 1 -ss 00:00:01 <output.png>
-    // Use -ss before -i for faster seeking
+    // -ss goes before -i for faster seeking
     let status = Command::new(ffmpeg)
         .args(["-y", "-ss", "1"])
         .arg("-i")

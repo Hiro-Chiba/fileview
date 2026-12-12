@@ -1,8 +1,8 @@
 //! Plugin system for FileView
 //!
 //! This module provides Lua scripting support for extending FileView.
-//! Plugins can access file information, execute actions, and register
-//! custom commands.
+//! Plugins can access file information, execute actions, and react to
+//! events.
 //!
 //! # Plugin Location
 //!

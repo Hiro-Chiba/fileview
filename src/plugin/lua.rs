@@ -144,10 +144,9 @@ impl PluginManager {
                 .map_err(PluginError::from)?;
         }
 
-        // === Action API (Phase 12b) ===
+        // === Action API ===
 
         // fv.navigate(path) -> nil
-        // Navigate to a directory
         {
             let ctx = Arc::clone(&context);
             let navigate = lua
@@ -161,7 +160,6 @@ impl PluginManager {
         }
 
         // fv.select(path) -> nil
-        // Add a file to selection
         {
             let ctx = Arc::clone(&context);
             let select = lua
@@ -175,7 +173,6 @@ impl PluginManager {
         }
 
         // fv.deselect(path) -> nil
-        // Remove a file from selection
         {
             let ctx = Arc::clone(&context);
             let deselect = lua
@@ -189,7 +186,6 @@ impl PluginManager {
         }
 
         // fv.clear_selection() -> nil
-        // Clear all selections
         {
             let ctx = Arc::clone(&context);
             let clear_selection = lua
@@ -204,7 +200,6 @@ impl PluginManager {
         }
 
         // fv.refresh() -> nil
-        // Refresh the tree view
         {
             let ctx = Arc::clone(&context);
             let refresh = lua
@@ -218,7 +213,6 @@ impl PluginManager {
         }
 
         // fv.set_clipboard(text) -> nil
-        // Set clipboard text
         {
             let ctx = Arc::clone(&context);
             let set_clipboard = lua
@@ -246,7 +240,7 @@ impl PluginManager {
             fv.set("focus", focus).map_err(PluginError::from)?;
         }
 
-        // === Registration API (Phase 12c) ===
+        // === Registration API ===
 
         // Internal storage tables
         let commands_table = lua.create_table().map_err(PluginError::from)?;
@@ -260,7 +254,6 @@ impl PluginManager {
             .map_err(PluginError::from)?;
 
         // fv.register_command(name, fn) -> nil
-        // Register a custom command
         {
             let register_command = lua
                 .create_function(|lua, (name, func): (String, Function)| {
@@ -276,7 +269,6 @@ impl PluginManager {
         }
 
         // fv.on(event, fn) -> nil
-        // Register an event handler
         {
             let on = lua
                 .create_function(|lua, (event, func): (String, Function)| {
@@ -409,7 +401,7 @@ impl PluginManager {
         Ok(format_lua_value(&result))
     }
 
-    // === Phase 12c: Registration API methods ===
+    // === Registration API methods ===
 
     pub fn has_command(&self, name: &str) -> bool {
         let Ok(globals) = self.lua.globals().get::<mlua::Table>("fv") else {
@@ -737,7 +729,7 @@ mod tests {
         assert_eq!(notifications[2], "Third");
     }
 
-    // === Phase 12b: Action API Tests ===
+    // === Action API Tests ===
 
     #[test]
     fn test_fv_navigate() {
@@ -876,7 +868,7 @@ mod tests {
         assert_eq!(actions[0], PluginAction::Navigate(PathBuf::from("/test")));
     }
 
-    // === Phase 12c: Registration API Tests ===
+    // === Registration API Tests ===
 
     #[test]
     fn test_register_command() {

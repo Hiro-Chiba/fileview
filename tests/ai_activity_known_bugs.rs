@@ -1,14 +1,9 @@
-//! End-to-end tests that demonstrate known bugs in the AI activity reflection
-//! feature. Each test asserts the *correct* behaviour, so running any of them
-//! today fails; the test becomes green when the bug is fixed.
+//! End-to-end regression tests for bugs found in the AI activity reflection
+//! feature during the PR #179 self-review. Each test asserts the correct
+//! behaviour and was written while the bug still existed. The bugs are fixed
+//! now, so the tests run as part of the normal suite.
 //!
-//! They are marked `#[ignore]` so CI stays green. Run them locally with:
-//!
-//! ```sh
-//! cargo test --test ai_activity_known_bugs -- --ignored --nocapture
-//! ```
-//!
-//! Each test's body links to the matching bullet in the PR #179 self-review.
+//! The bug numbers in the section headers refer to the bullets of that review.
 
 use std::fs;
 use std::path::PathBuf;
@@ -35,7 +30,7 @@ use tempfile::TempDir;
 /// 3. Render the popup.
 /// 4. Expect the highlighted row (cyan background) to be visible in the buffer.
 ///
-/// Current behaviour: `render_ai_activity_popup` does `take(max_items)` without
+/// Behaviour before the fix: `render_ai_activity_popup` does `take(max_items)` without
 /// adjusting a scroll offset, so cells with `bg == Cyan` never appear when the
 /// cursor is past `max_items`.
 #[test]
@@ -87,7 +82,7 @@ fn bug_popup_scrolls_to_keep_selection_visible() {
 /// 2. Inspect the file mode of `activity.jsonl`.
 /// 3. Expect owner-only permissions (0o600).
 ///
-/// Current behaviour: `OpenOptions::new().create(true).append(true).open(..)`
+/// Behaviour before the fix: `OpenOptions::new().create(true).append(true).open(..)`
 /// relies on umask; on most systems this ends up 0o644 or 0o664.
 #[cfg(unix)]
 #[test]
@@ -124,7 +119,7 @@ fn bug_activity_log_file_permissions_are_owner_only() {
 /// compensate (shift by one) or the popup should lock event identity somehow
 /// while it is open, so the user's intended selection doesn't silently change.
 ///
-/// Current behaviour: the cursor is a plain index into the ring buffer, and
+/// Behaviour before the fix: the cursor is a plain index into the ring buffer, and
 /// new events push_front, so indexed identity is not stable.
 #[test]
 fn bug_popup_cursor_follows_intended_event_across_inserts() {

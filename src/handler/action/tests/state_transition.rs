@@ -1,4 +1,4 @@
-//! State Transition Tests (Phase 13.2)
+//! State Transition Tests
 
 use tempfile::TempDir;
 
