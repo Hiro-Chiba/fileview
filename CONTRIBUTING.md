@@ -44,14 +44,14 @@ cargo test --locked
 
 | Item | Convention | Example |
 |------|------------|---------|
-| Variables | snake_case | `file_path`, `tree_state` |
-| Functions | snake_case | `get_entries()`, `render_tree()` |
-| Types/Structs | PascalCase | `AppState`, `FileEntry` |
-| Enums | PascalCase | `OperationMode` |
-| Enum Variants | PascalCase | `OperationMode::Normal` |
-| Constants | SCREAMING_SNAKE_CASE | `MAX_PREVIEW_LINES` |
-| Modules | snake_case | `file_system`, `event_handler` |
-| Traits | PascalCase | `Renderable`, `FileOperation` |
+| Variables | snake_case | `file_path`, `focus_index` |
+| Functions | snake_case | `visible_entries()`, `render_tree()` |
+| Types/Structs | PascalCase | `AppState`, `VisibleEntry` |
+| Enums | PascalCase | `ViewMode` |
+| Enum Variants | PascalCase | `ViewMode::Browse` |
+| Constants | SCREAMING_SNAKE_CASE | `MAX_WINDOW_BYTES` |
+| Modules | snake_case | `event_loop`, `config_file` |
+| Traits | PascalCase | `EnvReaderTrait` |
 
 ### Code Style
 
@@ -250,13 +250,13 @@ Closes #123
 
 ## Testing Requirements
 
-Run the following with the current stable Rust toolchain before opening a PR.
-These match the lint and test steps in CI, including builds without the default
-features. CI also installs ripgrep when it is missing, so install `rg` locally or
-some content search tests are skipped, and on Linux and macOS it runs
-`scripts/workspace_pty_smoke.py` and `scripts/content_pty_smoke.py` against the
-built binary. The optional `chafa` feature requires a system library, so these
-checks do not enable all features.
+Run the following before opening a PR. They use the toolchain pinned in
+`rust-toolchain.toml` and match the lint and test steps in CI, including builds
+without the default features. CI also installs ripgrep when it is missing, so
+install `rg` locally or some content search tests are skipped, and on Linux and
+macOS it runs `scripts/workspace_pty_smoke.py` and `scripts/content_pty_smoke.py`
+against the built binary. The optional `chafa` feature requires a system
+library, so these checks do not enable all features.
 
 ```bash
 cargo fmt --all -- --check

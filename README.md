@@ -119,6 +119,8 @@ Each clip below was recorded with the tapes in [`demo/`](demo/README.md).
 - [Lua plugins](docs/PLUGINS.md)
 - [Search and preview design](docs/WORKSPACE_ENGINE.md), including current limits
 - [Performance measurements](docs/BENCHMARKS.md) and [changelog](CHANGELOG.md)
+- [Security model](docs/SECURITY.md) and [stability policy](docs/STABILITY.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
