@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::path::{Path, PathBuf};
 
 /// Reject create/rename names like `../escape` or `/abs/path` that would write
@@ -103,8 +104,9 @@ pub fn move_to(src: &Path, dest_dir: &Path) -> anyhow::Result<PathBuf> {
         // rename cannot cross filesystems, such as a move onto a USB drive,
         // so copy first and remove the original only after the copy is done.
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            // with_context keeps OriginalNotRemoved reachable by downcast.
             move_across_devices(src, &dest)
-                .map_err(|e| anyhow::anyhow!("Failed to move '{}': {}", src.display(), e))?;
+                .with_context(|| format!("Failed to move '{}'", src.display()))?;
             Ok(dest)
         }
         Err(error) => Err(anyhow::anyhow!(
@@ -138,12 +140,9 @@ fn move_across_devices(src: &Path, dest: &Path) -> anyhow::Result<()> {
         // remove_dir_all stops at the first entry it cannot delete, so the
         // original may be partly gone. The full copy is the only complete
         // version, so it stays and the message says where it is.
-        std::fs::remove_dir_all(src).map_err(|e| {
-            anyhow::anyhow!(
-                "Copied to '{}', but could not fully remove the original: {}",
-                dest.display(),
-                e
-            )
+        std::fs::remove_dir_all(src).map_err(|source| OriginalNotRemoved {
+            dest: dest.to_path_buf(),
+            source,
         })?;
     } else if let Err(error) = std::fs::remove_file(src) {
         // The original is untouched, so removing the copy leaves nothing
@@ -183,6 +182,34 @@ fn make_tree_writable(root: &Path) {
     }
     #[cfg(not(unix))]
     let _ = root;
+}
+
+/// A move to another drive copied everything to `dest`, but the original
+/// could not be fully removed afterwards.
+///
+/// Callers should not offer the same move again, because a second paste
+/// would copy what is left of the original next to the complete copy.
+#[derive(Debug)]
+pub struct OriginalNotRemoved {
+    pub dest: PathBuf,
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for OriginalNotRemoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Copied to '{}', but could not fully remove the original: {}",
+            self.dest.display(),
+            self.source
+        )
+    }
+}
+
+impl std::error::Error for OriginalNotRemoved {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
 }
 
 /// is_dir() follows symlinks, so a link to a folder would be treated as the
@@ -704,6 +731,31 @@ mod tests {
         let temp = TempDir::new().unwrap();
 
         assert!(move_to(&temp.path().join("gone.txt"), temp.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cross_device_move_that_leaves_the_original_folder_says_so() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempDir::new().unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir_all(locked.join("project")).unwrap();
+        fs::write(locked.join("project/file.txt"), "content").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+        let dest = temp.path().join("project");
+
+        let error = move_across_devices(&locked.join("project"), &dest)
+            .with_context(|| "Failed to move")
+            .unwrap_err();
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        let partial = error.downcast_ref::<OriginalNotRemoved>().unwrap();
+        assert_eq!(partial.dest, dest);
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).unwrap(),
+            "content"
+        );
     }
 
     #[test]

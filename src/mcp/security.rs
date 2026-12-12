@@ -33,6 +33,23 @@ pub fn validate_path(root: &Path, path: &str) -> Result<PathBuf> {
     }
 }
 
+/// Whether `path` resolves to a location inside `root`, after symlinks and
+/// `..` are resolved. Missing paths are treated as outside.
+// Comparing the paths as written let `src/../../../etc/passwd` pass as being
+// inside `src`'s root, and absolute module paths replaced the root entirely.
+pub fn is_inside_root(root: &Path, path: &Path) -> bool {
+    canonical_inside_root(root, path).is_some()
+}
+
+/// The canonical form of `path` when it is inside `root`. Read through this
+/// path rather than the original, so a symlink later in the original path
+/// cannot point the read somewhere else.
+pub fn canonical_inside_root(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let path = path.canonicalize().ok()?;
+    path.starts_with(&root).then_some(path)
+}
+
 /// Validate that a user-supplied name is a single path component, so create and
 /// rename cannot escape the current directory. Rejects empty, `.`/`..`, and any
 /// path separator.
