@@ -1,19 +1,20 @@
 # FileView (fv)
 
-[![Crates.io](https://img.shields.io/crates/v/fileview.svg)](https://crates.io/crates/fileview)
-[![Downloads](https://img.shields.io/crates/d/fileview.svg)](https://crates.io/crates/fileview)
+[![Latest release](https://img.shields.io/github/v/release/Hiro-Chiba/fileview?label=release)](https://github.com/Hiro-Chiba/fileview/releases/latest)
+[![Crates.io](https://img.shields.io/crates/v/fileview)](https://crates.io/crates/fileview)
+[![Downloads](https://img.shields.io/crates/d/fileview)](https://crates.io/crates/fileview)
 [![CI](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml/badge.svg)](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![MSRV](https://img.shields.io/badge/MSRV-1.91-blue.svg)](https://www.rust-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MSRV](https://img.shields.io/crates/msrv/fileview)](Cargo.toml)
 
-> Browse files, preview their contents, and search your project from the terminal.
+**Browse files, preview their contents, and search your project from the terminal.**
 
-<p align="center">
-  <img src="assets/demo.gif" alt="FileView terminal file browser demo" width="80%">
-</p>
+![FileView terminal file browser demo](assets/demo.gif)
 
 FileView shows text and image previews alongside your files, with Git status and
 keyboard or mouse navigation. No configuration is needed to get started.
+
+[Download](https://github.com/Hiro-Chiba/fileview/releases/latest) · [Installation guide](docs/INSTALLATION.md) · [Changelog](CHANGELOG.md)
 
 ## Install
 
