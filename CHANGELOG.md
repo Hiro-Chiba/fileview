@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the unmaintained `yaml-rust` crate by leaving out the parts of `syntect` that FileView does not use. Syntax highlighting is unchanged.
+
 ## [3.2.1] - 2026-12-12
 
 FileView 3.2.1 fixes the remaining low severity issues from the 3.2.0 security review, corrects the help text, and removes session options that never worked.
