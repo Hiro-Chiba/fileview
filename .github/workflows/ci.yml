@@ -64,8 +64,9 @@ jobs:
     uses: ./.github/workflows/ci-msrv.yml
 
   # The single required status check. Skipped checks pass, so a PR that
-  # only touches docs or demos goes green without building. Any check that
-  # fails or is cancelled, or a failed classification, blocks the merge.
+  # only touches docs or demos goes green without building. Any other result
+  # blocks the merge, including "abandoned", which GitHub reports when a job
+  # never gets a runner.
   ci-success:
     name: CI Success
     needs: [classify, lint, test, msrv]
@@ -78,8 +79,8 @@ jobs:
         run: |
           echo "$NEEDS_JSON"
           FAILED=$(echo "$NEEDS_JSON" | jq -r 'to_entries[]
-            | select(.value.result == "failure" or .value.result == "cancelled"
-                     or (.key == "classify" and .value.result != "success"))
+            | select(.value.result != "success"
+                     and (.key == "classify" or .value.result != "skipped"))
             | .key')
           if [ -n "$FAILED" ]; then
             echo "::error::Checks did not pass: $(echo "$FAILED" | tr '\n' ' ')"
