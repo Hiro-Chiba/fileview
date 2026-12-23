@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-24
+
+FileView 3.2.2 removes an unmaintained dependency. Nothing changes in how it works.
+
 ### Changed
 
 - Removed the unmaintained `yaml-rust` crate by leaving out the parts of `syntect` that FileView does not use. Syntax highlighting is unchanged.
