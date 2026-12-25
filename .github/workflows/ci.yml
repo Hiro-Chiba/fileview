@@ -30,7 +30,7 @@ jobs:
       - name: Detect changes that affect the build
         id: filter
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           # Everything the crate, its tests, or the PTY smoke scripts read.
           # A change to any CI workflow fires every check as a canary.
