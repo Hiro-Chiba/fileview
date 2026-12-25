@@ -45,6 +45,7 @@ fv --watch src/lib.rs --watch-timeout-secs 5   # block until file changes
 | `--watch-timeout-secs S` | Optional timeout for `--watch`; exit code 1 on timeout |
 | `benchmark ai` | Run AI workflow benchmarks |
 | `init claude` | Add fileview MCP entry to Claude config |
+| `init claude-hooks` | Let Claude Code report its own reads and edits to fileview |
 
 ## Keybindings (AI-related)
 
@@ -120,12 +121,37 @@ plus `limit_reached` and `changed_results` flags for the whole search. The same 
 
 ## Live AI Activity Reflection (v2.5.0+)
 
-When an AI agent calls `fv --mcp-server` in one process and you are running
-the interactive `fv` in another, the interactive TUI shows the AI's tool
-calls in real time. There is a status-bar indicator, and an optional
-follow-mode that auto-focuses the tree on the file the AI just touched.
+While an AI agent works, the interactive `fv` shows in real time which file it
+reads or edits. There is a status-bar indicator, and an optional follow-mode
+that auto-focuses the tree on the file the AI just touched.
 
-### Setup
+The activity reaches fileview in two ways. Use either or both:
+
+| Source | What it reports | Set up with |
+|--------|-----------------|-------------|
+| Claude Code hook | Claude Code's built-in Read, Edit, Write, and NotebookEdit tools | `fv init claude-hooks` |
+| MCP server | Calls to the tools of `fv --mcp-server`, from any agent | `fv init claude` |
+
+### Setup with the Claude Code hook
+
+```bash
+fv init claude-hooks            # once, for all projects
+cd /path/to/your/project
+fv --follow-ai                  # next to Claude Code, in another terminal
+```
+
+The command adds one `PostToolUse` entry to `~/.claude/settings.json` (or
+`$CLAUDE_CONFIG_DIR/settings.json`) and keeps everything else in the file. Use
+`--path .claude/settings.local.json` to set up a single project, and `--remove`
+to take the entry out again. Restart Claude Code afterwards.
+
+After each call, Claude Code runs `fv hook claude` in the background, so it never
+waits for fileview. Only the tool name and the file path are passed on, to
+fileview windows of the same user on the same machine. The hook uses no tokens
+and does nothing while no fileview window has the project open. Edits that
+Claude Code makes through shell commands are not reported.
+
+### Setup with the MCP server
 
 1. Make sure you are on `fileview >= 2.5.0` (`fv --version`).
 2. Register `fv --mcp-server` with Claude Code. The easiest way is

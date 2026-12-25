@@ -75,19 +75,23 @@ impl SessionRegistry {
         // If a stale directory exists for the same PID (unlikely but possible on PID reuse),
         // wipe it first.
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        // Prepared under a hidden name, because `list_alive` removes a session
+        // without readable metadata and an agent may call it at any moment.
+        let staging = self.base_dir.join(format!(".{pid}"));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
 
         let meta = SessionMeta {
             pid,
             root: root.to_path_buf(),
             started_at,
         };
-        let meta_file = dir.join("session.json");
+        let meta_file = staging.join("session.json");
         let meta_json = serde_json::to_string_pretty(&meta)?;
         fs::write(&meta_file, meta_json)
             .with_context(|| format!("writing {}", meta_file.display()))?;
 
-        let activity_log = dir.join("activity.jsonl");
+        let activity_log = staging.join("activity.jsonl");
         // Touch the file so `notify` has something to watch from the start.
         // Permissions are tightened to owner-only on unix so other local users
         // cannot read which files an AI session has touched.
@@ -97,12 +101,13 @@ impl SessionRegistry {
         opts.mode(0o600);
         opts.open(&activity_log)
             .with_context(|| format!("creating {}", activity_log.display()))?;
+        fs::rename(&staging, &dir).with_context(|| format!("creating {}", dir.display()))?;
 
         Ok(SessionInfo {
             meta,
+            meta_file: dir.join("session.json"),
+            activity_log: dir.join("activity.jsonl"),
             dir,
-            meta_file,
-            activity_log,
         })
     }
 
@@ -169,7 +174,8 @@ impl SessionRegistry {
         let mut out = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_dir() {
+            let staging = entry.file_name().to_string_lossy().starts_with('.');
+            if staging || !path.is_dir() {
                 continue;
             }
             let meta_file = path.join("session.json");
@@ -243,6 +249,17 @@ mod tests {
         assert!(alive.iter().any(|s| s.meta.pid == info.meta.pid));
         reg.unregister(&info);
         assert!(!info.dir.exists());
+    }
+
+    #[test]
+    fn list_alive_leaves_a_session_being_registered_alone() {
+        let tmp = TempDir::new().unwrap();
+        let reg = SessionRegistry::at(tmp.path().to_path_buf()).unwrap();
+        let staging = tmp.path().join(".4242");
+        fs::create_dir_all(&staging).unwrap();
+
+        assert!(reg.list_alive().is_empty());
+        assert!(staging.exists());
     }
 
     #[test]
