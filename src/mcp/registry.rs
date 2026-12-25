@@ -530,7 +530,7 @@ fn project_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Specific path to lint (optional)"
+                        "description": "Specific path to lint (optional). Ignored for Rust, where clippy checks the whole project"
                     },
                     "fix": {
                         "type": "boolean",

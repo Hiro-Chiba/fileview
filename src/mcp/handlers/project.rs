@@ -1,7 +1,7 @@
 //! Project management handlers
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Command;
 
 use super::{error_result, success_result, ToolCallResult};
@@ -149,10 +149,10 @@ pub fn run_test(root: &Path, path: Option<&str>, filter: Option<&str>) -> ToolCa
             return error_result(&e.to_string());
         }
         match project_type {
-            ProjectType::Rust => {
-                args.push("--".to_string());
-                args.push(p.to_string());
-            }
+            ProjectType::Rust => match rust_test_args(root, p, filter) {
+                Ok(rust_args) => args.extend(rust_args),
+                Err(e) => return error_result(&e),
+            },
             ProjectType::Node => {
                 args.push("--".to_string());
                 args.push(p.to_string());
@@ -196,6 +196,50 @@ pub fn run_test(root: &Path, path: Option<&str>, filter: Option<&str>) -> ToolCa
     run_command(root, cmd, &args_refs, "Test")
 }
 
+/// The `cargo test` arguments that run the tests in `path`.
+///
+/// Cargo selects tests by target and by name, never by file, so a file path
+/// passed as a name matches nothing and still exits successfully. Anything
+/// that is not a file in the project is kept as a test name.
+fn rust_test_args(root: &Path, path: &str, filter: Option<&str>) -> Result<Vec<String>, String> {
+    let to_args = |args: &[&str]| Ok(args.iter().map(|arg| arg.to_string()).collect());
+    if !root.join(path).is_file() {
+        return to_args(&["--", path]);
+    }
+
+    let unsupported = || {
+        format!(
+            "Cargo cannot run the tests of {path} by path. \
+             Pass a test or module name as `filter` instead."
+        )
+    };
+    let relative = Path::new(path)
+        .strip_prefix(root)
+        .unwrap_or(Path::new(path));
+    if relative.extension().is_none_or(|ext| ext != "rs") {
+        return Err(unsupported());
+    }
+    let without_extension = relative.with_extension("");
+    let parts: Vec<&str> = without_extension
+        .components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .filter_map(|part| part.as_os_str().to_str())
+        .collect();
+    match parts.as_slice() {
+        ["tests", name] | ["tests", name, "main"] => to_args(&["--test", name]),
+        ["src", "lib"] => to_args(&["--lib"]),
+        ["src", "main"] => to_args(&["--bins"]),
+        ["src", "bin", name] => to_args(&["--bin", name]),
+        // Tests matching any of several names run, so a module would widen the
+        // filter instead of narrowing it.
+        ["src", _, ..] if filter.is_some() => Ok(Vec::new()),
+        ["src", module @ .., "mod"] | ["src", module @ ..] if !module.is_empty() => {
+            to_args(&["--", &format!("{}::", module.join("::"))])
+        }
+        _ => Err(unsupported()),
+    }
+}
+
 pub fn run_lint(root: &Path, path: Option<&str>, fix: bool) -> ToolCallResult {
     let project_type = ProjectType::detect(root);
 
@@ -237,6 +281,8 @@ pub fn run_lint(root: &Path, path: Option<&str>, fix: bool) -> ToolCallResult {
             return error_result(&e.to_string());
         }
         match validate_path(root, p) {
+            // Clippy checks whole packages and rejects a path argument.
+            Ok(_) if project_type == ProjectType::Rust => {}
             Ok(_) => {
                 if let Some(pos) = args.iter().position(|a| a == ".") {
                     args[pos] = p.to_string();
@@ -476,5 +522,79 @@ fn format_size(bytes: u64) -> String {
         format!("{:.2} KB", bytes as f64 / KB as f64)
     } else {
         format!("{} bytes", bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rust_project(files: &[&str]) -> tempfile::TempDir {
+        let temp = tempfile::tempdir().unwrap();
+        let manifest = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n[workspace]\n";
+        std::fs::write(temp.path().join("Cargo.toml"), manifest).unwrap();
+        for file in files {
+            let path = temp.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        temp
+    }
+
+    #[test]
+    fn rust_test_files_become_cargo_selections() {
+        let cases = [
+            ("tests/cli.rs", vec!["--test", "cli"]),
+            ("tests/e2e/main.rs", vec!["--test", "e2e"]),
+            ("src/lib.rs", vec!["--lib"]),
+            ("src/main.rs", vec!["--bins"]),
+            ("src/bin/tool.rs", vec!["--bin", "tool"]),
+            ("src/git/diff.rs", vec!["--", "git::diff::"]),
+            ("./src/git/mod.rs", vec!["--", "git::"]),
+        ];
+        let files: Vec<_> = cases.iter().map(|(path, _)| *path).collect();
+        let project = rust_project(&files);
+
+        for (path, expected) in cases {
+            let args = rust_test_args(project.path(), path, None);
+            assert_eq!(args.unwrap(), expected, "{path}");
+        }
+        let absolute = project.path().join("tests/cli.rs");
+        let args = rust_test_args(project.path(), absolute.to_str().unwrap(), None);
+        assert_eq!(args.unwrap(), ["--test", "cli"]);
+    }
+
+    #[test]
+    fn rust_test_paths_without_a_selection_are_refused() {
+        let project = rust_project(&["tests/e2e/git.rs", "crates/a/src/b.rs", "README.md"]);
+
+        for path in ["tests/e2e/git.rs", "crates/a/src/b.rs", "README.md"] {
+            let error = rust_test_args(project.path(), path, None).unwrap_err();
+            assert!(error.contains("`filter`"), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn rust_test_names_are_passed_through() {
+        let project = rust_project(&["src/git/diff.rs"]);
+
+        let args = rust_test_args(project.path(), "git::diff", None);
+        assert_eq!(args.unwrap(), ["--", "git::diff"]);
+        let args = rust_test_args(project.path(), "src/git/diff.rs", Some("parses"));
+        assert!(args.unwrap().is_empty());
+    }
+
+    #[test]
+    fn rust_lint_leaves_the_path_out() {
+        let project = rust_project(&["src/lib.rs"]);
+
+        let result = run_lint(project.path(), Some("src/lib.rs"), false);
+        assert!(
+            result.content[0]
+                .text
+                .starts_with("Lint Command: cargo clippy\n"),
+            "{}",
+            result.content[0].text
+        );
     }
 }
