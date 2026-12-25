@@ -210,11 +210,15 @@ pub fn run_test(
 /// The `cargo test` arguments that run the tests in `path`.
 ///
 /// Cargo selects tests by target and by name, never by file, so a file path
-/// passed as a name matches nothing and still exits successfully. Anything
-/// that is not a file in the project is kept as a test name.
+/// passed as a name matches nothing and still exits successfully. A value that
+/// is neither in the project nor looks like a path is kept as a test name.
 fn rust_test_args(root: &Path, path: &str, filter: Option<&str>) -> Result<Vec<String>, String> {
     let to_args = |args: &[&str]| Ok(args.iter().map(|arg| arg.to_string()).collect());
-    if !root.join(path).is_file() {
+    let target = root.join(path);
+    if !target.exists() {
+        if path.contains(['/', '\\']) || path.ends_with(".rs") {
+            return Err(format!("No such file or directory: {path}"));
+        }
         return to_args(&["--", path]);
     }
 
@@ -227,20 +231,27 @@ fn rust_test_args(root: &Path, path: &str, filter: Option<&str>) -> Result<Vec<S
     let relative = Path::new(path)
         .strip_prefix(root)
         .unwrap_or(Path::new(path));
-    if relative.extension().is_none_or(|ext| ext != "rs") {
+    let is_dir = target.is_dir();
+    if !is_dir && relative.extension().is_none_or(|ext| ext != "rs") {
         return Err(unsupported());
     }
-    let without_extension = relative.with_extension("");
+    let without_extension = if is_dir {
+        relative.to_path_buf()
+    } else {
+        relative.with_extension("")
+    };
     let parts: Vec<&str> = without_extension
         .components()
         .filter(|part| !matches!(part, Component::CurDir))
         .filter_map(|part| part.as_os_str().to_str())
         .collect();
     match parts.as_slice() {
+        ["tests"] if is_dir => to_args(&["--test", "*"]),
         ["tests", name] | ["tests", name, "main"] => to_args(&["--test", name]),
         ["src", "lib"] => to_args(&["--lib"]),
         ["src", "main"] => to_args(&["--bins"]),
-        ["src", "bin", name] => to_args(&["--bin", name]),
+        ["src", "bin", name] | ["src", "bin", name, "main"] => to_args(&["--bin", name]),
+        ["src", "bin", ..] => Err(unsupported()),
         // Tests matching any of several names run, so a module would widen the
         // filter instead of narrowing it.
         ["src", _, ..] if filter.is_some() => Ok(Vec::new()),
@@ -559,6 +570,7 @@ mod tests {
             ("src/lib.rs", vec!["--lib"]),
             ("src/main.rs", vec!["--bins"]),
             ("src/bin/tool.rs", vec!["--bin", "tool"]),
+            ("src/bin/other/main.rs", vec!["--bin", "other"]),
             ("src/git/diff.rs", vec!["--", "git::diff::"]),
             ("./src/git/mod.rs", vec!["--", "git::"]),
         ];
@@ -569,6 +581,15 @@ mod tests {
             let args = rust_test_args(project.path(), path, None);
             assert_eq!(args.unwrap(), expected, "{path}");
         }
+        for (path, expected) in [
+            ("tests", vec!["--test", "*"]),
+            ("tests/e2e", vec!["--test", "e2e"]),
+            ("src/git/", vec!["--", "git::"]),
+            ("src/bin/other", vec!["--bin", "other"]),
+        ] {
+            let args = rust_test_args(project.path(), path, None);
+            assert_eq!(args.unwrap(), expected, "{path}");
+        }
         let absolute = project.path().join("tests/cli.rs");
         let args = rust_test_args(project.path(), absolute.to_str().unwrap(), None);
         assert_eq!(args.unwrap(), ["--test", "cli"]);
@@ -576,11 +597,21 @@ mod tests {
 
     #[test]
     fn rust_test_paths_without_a_selection_are_refused() {
-        let project = rust_project(&["tests/e2e/git.rs", "crates/a/src/b.rs", "README.md"]);
+        let files = [
+            "tests/e2e/git.rs",
+            "crates/a/src/b.rs",
+            "README.md",
+            "src/bin/tool/helper.rs",
+        ];
+        let project = rust_project(&files);
 
-        for path in ["tests/e2e/git.rs", "crates/a/src/b.rs", "README.md"] {
+        for path in files.into_iter().chain(["src", "src/bin", "crates/a"]) {
             let error = rust_test_args(project.path(), path, None).unwrap_err();
             assert!(error.contains("`filter`"), "{path}: {error}");
+        }
+        for path in ["tests/typo.rs", "src/typo", "typo.rs"] {
+            let error = rust_test_args(project.path(), path, None).unwrap_err();
+            assert!(error.contains("No such file"), "{path}: {error}");
         }
     }
 
