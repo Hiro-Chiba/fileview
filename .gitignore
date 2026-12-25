@@ -1,4 +1,5 @@
 /target
+__pycache__/
 
 # Claude Code (hide all traces)
 .claude/
