@@ -216,6 +216,10 @@ pub fn delete_file(root: &Path, path: &str, recursive: bool, use_trash: bool) ->
     }
 }
 
+/// Exit code of both `rg` and `grep` when the search ran and matched nothing.
+/// Higher codes are failures, such as an invalid pattern.
+pub(super) const SEARCH_NO_MATCH: i32 = 1;
+
 /// Maximum search pattern length (prevent ReDoS)
 const MAX_SEARCH_PATTERN_LEN: usize = 500;
 
@@ -261,10 +265,9 @@ pub fn search_code(root: &Path, pattern: &str, path: Option<&str>) -> ToolCallRe
             let stderr = String::from_utf8_lossy(&o.stderr);
 
             if !o.status.success() && stdout.is_empty() {
-                if stderr.contains("No such file") || stderr.contains("not found") {
-                    return error_result(&format!("Search error: {}", stderr));
+                if o.status.code() != Some(SEARCH_NO_MATCH) {
+                    return error_result(&format!("Search error: {}", stderr.trim()));
                 }
-                // No matches found is not an error
                 return success_result(format!("No matches found for pattern: {}", pattern));
             }
 
@@ -301,6 +304,24 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn search_code_reports_an_invalid_pattern_as_an_error() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("a.rs"), "fn main() {}\n").unwrap();
+
+        let invalid = search_code(temp.path(), "[", None);
+        assert_eq!(invalid.is_error, Some(true));
+        assert!(invalid.content[0].text.starts_with("Search error: "));
+
+        let absent = search_code(temp.path(), "absent", None);
+        assert_eq!(absent.is_error, None);
+        assert!(absent.content[0].text.starts_with("No matches found"));
+
+        let found = search_code(temp.path(), "main", None);
+        assert_eq!(found.is_error, None);
+        assert!(found.content[0].text.contains("fn main() {}"));
+    }
 
     #[test]
     fn test_write_file_refuses_sensitive_path() {

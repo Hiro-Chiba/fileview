@@ -6,6 +6,7 @@ use std::process::Command;
 
 use regex::Regex;
 
+use super::file::SEARCH_NO_MATCH;
 use super::{error_result, success_result, ToolCallResult};
 use crate::mcp::security::validate_path;
 
@@ -191,7 +192,11 @@ pub fn get_references(root: &Path, path: &str, symbol: &str) -> ToolCallResult {
         Ok(o) => {
             let stdout = String::from_utf8_lossy(&o.stdout);
 
-            if stdout.is_empty() || !o.status.success() {
+            if stdout.is_empty() {
+                if !o.status.success() && o.status.code() != Some(SEARCH_NO_MATCH) {
+                    let stderr = String::from_utf8_lossy(&o.stderr);
+                    return error_result(&format!("Search error: {}", stderr.trim()));
+                }
                 return success_result(format!("No references found for '{}'", symbol));
             }
 
@@ -437,4 +442,23 @@ fn extract_generic_symbols(content: &str) -> Vec<CodeSymbol> {
         (r"^\s*class\s+(\w+)", SymbolKind::Class),
     ];
     extract_symbols_with_patterns(content, patterns, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn get_references_reports_an_invalid_pattern_as_an_error() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("a.rs"), "fn main() {}\n").unwrap();
+
+        let invalid = get_references(temp.path(), "a.rs", "[");
+        assert_eq!(invalid.is_error, Some(true));
+        assert!(invalid.content[0].text.starts_with("Search error: "));
+
+        let absent = get_references(temp.path(), "a.rs", "absent");
+        assert_eq!(absent.is_error, None);
+        assert!(absent.content[0].text.starts_with("No references found"));
+    }
 }
