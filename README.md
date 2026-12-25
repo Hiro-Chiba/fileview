@@ -1,8 +1,11 @@
 # FileView (fv)
 
 [![Latest release](https://img.shields.io/github/v/release/Hiro-Chiba/fileview?label=release)](https://github.com/Hiro-Chiba/fileview/releases/latest)
+[![Crates.io](https://img.shields.io/crates/v/fileview)](https://crates.io/crates/fileview)
+[![Downloads](https://img.shields.io/crates/d/fileview)](https://crates.io/crates/fileview)
 [![CI](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml/badge.svg)](https://github.com/Hiro-Chiba/fileview/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MSRV](https://img.shields.io/crates/msrv/fileview)](Cargo.toml)
 
 **Watch your AI agent work, right next to it in the terminal.**
 
@@ -11,8 +14,8 @@
 FileView is a small, fast file browser for the terminal. Next to an agent such as
 Claude Code, it shows the file being edited and its diff without a key press.
 
+- **Light and fast:** it opens a small folder in 7 ms with 8 MB of memory on Linux, less than every other file manager with a built-in preview that we [measured](docs/BENCHMARKS.md#results).
 - **Easy to follow:** it stays on a file for a few seconds, and `Alt+A` turns it off.
-- **Light:** 10,000 files open in about 20 ms with 15 MB of memory on Linux ([measured](docs/BENCHMARKS.md#performance-check-on-pull-requests)).
 - **Free for the agent:** following Claude Code uses none of its tokens.
 
 ## Install
@@ -25,7 +28,7 @@ cargo install fileview --locked
 
 ## Get started
 
-Run `fv` in a project folder. No configuration is needed.
+Run `fv` in a project folder, or `fv ./my-project`. No configuration is needed.
 
 | Key | Action |
 | --- | --- |

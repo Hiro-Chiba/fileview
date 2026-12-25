@@ -12,9 +12,64 @@ The goal is a practical balance, not the lowest benchmark number at any cost.
 
 ## Results
 
-These results are a local snapshot from August 2026, not a universal ranking, and
-newer versions may differ. "Ready" is the time
-from process start until a fixture filename was rendered in the terminal.
+Measured on 2026-12-25 on Linux, with the newest release of each tool. "Ready" is
+the time from process start until a filename from the folder is on the terminal,
+and RSS is the memory in use shortly after. All values are medians.
+
+| Product | 1 file ready | RSS | 10,000 files ready | RSS | Idle CPU | Executable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FileView (development build after 3.2.2) | 7.2 ms | 7.6 MiB | 22.1 ms | 14.5 MiB | 0.14% | 8.8 MiB |
+| [nnn 5.3](https://github.com/jarun/nnn/releases/tag/v5.3) | 4.4 ms | 3.2 MiB | 25.2 ms | 4.1 MiB | 0.01% | 0.15 MiB |
+| [lf r42](https://github.com/gokcehan/lf/releases/tag/r42) | 10.5 ms | 10.9 MiB | 177 ms | 20.7 MiB | 0.00% | 6.1 MiB |
+| [broot 1.63.0](https://github.com/Canop/broot/releases/tag/v1.63.0) | 12.5 ms | 10.7 MiB | 203 ms | 18.0 MiB | 0.01% | 14.4 MiB |
+| [Yazi 26.9.1](https://github.com/sxyazi/yazi/releases/tag/v26.9.1) | 31.8 ms | 28.5 MiB | 187 ms | 36.4 MiB | 0.04% | 22.5 MiB |
+| [Superfile 1.6.1](https://github.com/yorukot/superfile/releases/tag/v1.6.1) | 46.1 ms | 27.5 MiB | 80.4 ms | 34.8 MiB | 0.00% | 29.0 MiB |
+| [ranger 1.9.4](https://github.com/ranger/ranger) | 114 ms | 27.6 MiB | 527 ms | 70.1 MiB | 0.02% | 0.6 MiB + Python |
+
+Where FileView is ahead: of the six tools with a built-in preview, which is all of
+them except nnn, it was ready first and used the least memory in both folders.
+
+Where it is not:
+
+- nnn uses less than half the memory and opens a small folder sooner. With 10,000
+  files the two overlap from run to run.
+- FileView uses the most CPU while idle, about 0.1% of one core.
+- lf and nnn have smaller executables.
+
+How it was measured:
+
+- A virtual machine with 4 cores of an Intel Xeon at 2.1 GHz, 16 GB of RAM, Ubuntu
+  24.04, and ext4, in a 120 by 40 pseudo-terminal that answers capability queries
+  as a real terminal does. Without those answers some tools wait for a timeout,
+  and FileView then needs 2 seconds.
+- Two rounds, each with one warm-up run, 20 runs with one file, and 10 runs with
+  10,000 files. The tools took turns within each run. The medians of the two rounds
+  differed by up to 15% for ready times (26% for ranger with 10,000 files) and 8%
+  for memory.
+- RSS was read 1.5 seconds after start with one file and 2 seconds after start with
+  10,000. For lf only the client is counted. The server that it starts adds about
+  6 MiB.
+- Idle CPU is the CPU time over 5 seconds without input, starting 3 seconds after
+  start, as a share of one core.
+- Every tool had a home folder of its own and its default settings. broot's question
+  about installing a shell function was answered with no beforehand.
+- FileView starts with its preview closed, while Yazi, Superfile, ranger, and lf
+  start with it open. With a text file open in the preview, FileView used 9.1 MiB
+  and 16.6 MiB, which is still the least of the six.
+- FileView, nnn, lf, broot, Yazi, and Superfile were built from the source of the
+  release with the project's own release settings, and ranger came from PyPI. nnn is
+  the default build without plugins, stripped, and broot has its default features.
+
+Startup time, filesystem state, terminal behavior, operating-system caches, and
+enabled integrations can all change these numbers. The table is intended to show
+the trade-off FileView targets, not to declare one file manager best for every
+user.
+
+## Earlier Results: August 2026, macOS
+
+This older snapshot was taken on another system, so compare it only with itself.
+"Ready" is the time from process start until a fixture filename was rendered in
+the terminal.
 
 | Product | 1 file ready | RSS | 10,000 files ready | RSS | Executable |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -31,26 +86,7 @@ same time. nnn remained substantially smaller, as expected from its intentionall
 minimal core. Among the compared tools with a richer built-in, preview-oriented
 experience, FileView had the lowest ready time and memory use in this test.
 
-## FileView 3.1.0 compared with 2.8.0
-
-FileView 3.1.0 adds rendered Markdown, SVG previews, and a larger feature set,
-so its executable is 0.71 MiB larger than 2.8.0. To check that startup did not
-slow down, both versions were measured again on 2026-10-25 with the same method,
-the same machine, and macOS 27.0.1. Each version was measured three times in
-alternating order, and the table shows the median of those three runs.
-
-| Product | 1 file ready | RSS | 10,000 files ready | RSS | Executable |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| FileView 2.8.0 | 16.94 ms | 10.71 MiB | 29.17 ms | 23.24 MiB | 5.83 MiB |
-| FileView 3.1.0 | 17.65 ms | 11.05 MiB | 26.57 ms | 22.89 MiB | 6.54 MiB |
-
-Which version was faster changed from run to run, so the ready times are within
-measurement noise. Memory use is within 0.4 MiB. These numbers are lower than in
-the table above because they come from a newer macOS and a later run, so they
-should only be compared with each other. FileView 3.1.0 was built locally with
-the release profile, and 2.8.0 is the official ARM64 release executable.
-
-## Method
+### Method of the earlier results
 
 - Measured on 2026-08-31 with an Apple M4, 16 GiB RAM, macOS 26.6.2, and an
   ARM64 120 by 40 pseudo-terminal.
@@ -75,10 +111,24 @@ the release profile, and 2.8.0 is the official ARM64 release executable.
 - lf took about one second to display the listing in this particular pseudo-terminal
   setup. That result should not be generalized beyond this environment.
 
-Startup time, filesystem state, terminal behavior, operating-system caches, and
-enabled integrations can all change these numbers. The table is intended to show
-the trade-off FileView targets, not to declare one file manager best for every
-user.
+## FileView 3.1.0 compared with 2.8.0
+
+FileView 3.1.0 adds rendered Markdown, SVG previews, and a larger feature set,
+so its executable is 0.71 MiB larger than 2.8.0. To check that startup did not
+slow down, both versions were measured again on 2026-10-25 with the same method,
+the same machine, and macOS 27.0.1. Each version was measured three times in
+alternating order, and the table shows the median of those three runs.
+
+| Product | 1 file ready | RSS | 10,000 files ready | RSS | Executable |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FileView 2.8.0 | 16.94 ms | 10.71 MiB | 29.17 ms | 23.24 MiB | 5.83 MiB |
+| FileView 3.1.0 | 17.65 ms | 11.05 MiB | 26.57 ms | 22.89 MiB | 6.54 MiB |
+
+Which version was faster changed from run to run, so the ready times are within
+measurement noise. Memory use is within 0.4 MiB. These numbers are lower than in
+the table above because they come from a newer macOS and a later run, so they
+should only be compared with each other. FileView 3.1.0 was built locally with
+the release profile, and 2.8.0 is the official ARM64 release executable.
 
 ## Performance Check on Pull Requests
 
