@@ -606,6 +606,10 @@ pub fn run_app(
                         preview.switch();
                     } else {
                         state.ai_activity.follow.skip();
+                        // The reload may have added files above the focus.
+                        if let Some(path) = &focused_path {
+                            keep_focus(&mut navigator, &mut state, path);
+                        }
                     }
                     needs_redraw = true;
                 }

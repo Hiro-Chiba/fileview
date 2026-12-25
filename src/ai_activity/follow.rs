@@ -15,8 +15,8 @@ pub const DWELL: Duration = Duration::from_secs(4);
 /// How long the view stays put after a key press or a click.
 pub const PAUSE: Duration = Duration::from_secs(10);
 
-/// How long to wait for an edited file to appear. An MCP call is reported just
-/// before it writes.
+/// How long to wait for an edited file to appear. Some programs replace a file
+/// by removing it first.
 const APPEAR: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Default)]
