@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-26
+
+FileView 3.3.0 shows what an AI agent is doing while you watch. It moves to the file Claude Code is editing and shows the diff, at a pace that is easy to follow. The MCP tools no longer report success when they did not look, and a hung build no longer blocks the agent.
+
+### Added
+
+- `fv init claude-hooks` lets Claude Code report the files it reads and edits with its own tools to open FileView windows. It adds one entry to Claude Code's settings and keeps the rest of the file, and `--remove` takes the entry out again. The reports use no tokens.
+- Files the agent edited are marked with `●` in the tree, also on closed folders. The mark is dimmed once you have looked at the file.
+- One line on the bottom border of the tree says what the agent did last, how many files it changed, and whether the view follows.
+- The MCP tool `read_file` can read a range of lines with `start_line` and `max_lines`.
+- The MCP tools `run_build`, `run_test`, and `run_lint` accept `timeout_secs`, up to 3600.
+
+### Changed
+
+- `--follow-ai` moves only for edits, stays on a file for at least 4 seconds, and leaves the view alone for 10 seconds after you press a key or click. It opens the preview and scrolls to the latest change. `Alt+A` (`Option+A` on macOS) turns it on or off, also in the full preview, and FileView remembers the choice.
+- The agent's activity moved from the status bar to the border of the tree.
+- Builds, tests, and lints started by the MCP server stop after 600 seconds, together with everything they started. On macOS and Linux they also stop when the server is ended.
+- Build, test, and lint output keeps the first 50 and the last 250 lines of each stream, so failures at the end are no longer cut off. `search_code` and `get_references` shorten matching lines over 2,000 bytes.
+- The keys in JSON output are in a different order. Names and values are unchanged.
+
+### Fixed
+
+- MCP searches with an invalid pattern return the error instead of "No matches found".
+- `find_circular_deps` looks into subfolders. It used to report no cycles for a project whose source files are in `src/`.
+- `run_test` with a path runs the matching tests in Rust projects, or says why it cannot. It used to run nothing and report success. `run_lint` with a path works in Rust projects.
+- A file that changes on disk no longer blanks the preview or resets its scroll position, and new files no longer move the focus to another file.
+- Reports from several agent processes at the same time no longer get lost.
+- FileView uses about 1 ms of CPU time per second while idle, down from about 14 ms on Linux.
+- `--follow-ai` is listed in `fv --help`, and the help popup explains `Alt+A` and `Alt+L`.
+
 ## [3.2.2] - 2026-12-24
 
 FileView 3.2.2 removes an unmaintained dependency. Nothing changes in how it works.
