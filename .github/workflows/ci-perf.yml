@@ -12,6 +12,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Part of the cache key, so it has to match post-merge.yml.
+  RUST_BACKTRACE: 1
 
 jobs:
   compare:
@@ -33,9 +35,11 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
           echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install --no-self-update
+      # This cache and the base build are also saved by post-merge.yml, because
+      # a pull request can only read the caches of its base and its own.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: perf
+          shared-key: perf
       - name: Find the base build
         id: cache
         uses: actions/cache@v5
