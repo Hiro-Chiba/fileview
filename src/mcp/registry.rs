@@ -44,7 +44,7 @@ pub fn get_all_tools() -> Vec<ToolDefinition> {
         input_schema: json!({
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Fuzzy path query, or text:LITERAL for content matches with line and byte_offset"},
+                "query": {"type": "string", "description": "Path query, or text:LITERAL for matches with line and byte_offset"},
                 "show_hidden": {"type": "boolean", "default": false},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "default": 100}
             },
@@ -160,12 +160,11 @@ fn file_tools() -> Vec<ToolDefinition> {
                         "description": "Relative file path"
                     },
                     "content": {
-                        "type": "string",
-                        "description": "Content to write"
+                        "type": "string"
                     },
                     "create_dirs": {
                         "type": "boolean",
-                        "description": "Create parent directories. Default: false"
+                        "description": "Default: false"
                     }
                 },
                 "required": ["path", "content"]
@@ -184,7 +183,7 @@ fn file_tools() -> Vec<ToolDefinition> {
                     },
                     "recursive": {
                         "type": "boolean",
-                        "description": "Delete directories recursively. Default: false"
+                        "description": "Default: false"
                     },
                     "use_trash": {
                         "type": "boolean",
@@ -287,8 +286,7 @@ fn git_tools() -> Vec<ToolDefinition> {
                 "type": "object",
                 "properties": {
                     "message": {
-                        "type": "string",
-                        "description": "Commit message"
+                        "type": "string"
                     }
                 },
                 "required": ["message"]
@@ -349,8 +347,7 @@ fn analysis_tools() -> Vec<ToolDefinition> {
                         "description": "Relative file path"
                     },
                     "symbol": {
-                        "type": "string",
-                        "description": "Symbol name"
+                        "type": "string"
                     }
                 },
                 "required": ["path", "symbol"]
@@ -389,7 +386,7 @@ fn dependency_tools() -> Vec<ToolDefinition> {
                     },
                     "depth": {
                         "type": "integer",
-                        "description": "Maximum depth for transitive dependencies. Default: 2"
+                        "description": "Maximum depth. Default: 2"
                     }
                 },
                 "required": ["path"]
@@ -439,19 +436,19 @@ fn context_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "focus_file": {
                         "type": "string",
-                        "description": "Main file to get context for"
+                        "description": "Main file"
                     },
                     "max_tokens": {
                         "type": "integer",
-                        "description": "Maximum tokens to include. Default: 4000"
+                        "description": "Default: 4000"
                     },
                     "include_deps": {
                         "type": "boolean",
-                        "description": "Include dependency content. Default: true"
+                        "description": "Default: true"
                     },
                     "include_tests": {
                         "type": "boolean",
-                        "description": "Include related test files. Default: true"
+                        "description": "Default: true"
                     }
                 },
                 "required": ["focus_file"]
@@ -486,7 +483,7 @@ fn context_tools() -> Vec<ToolDefinition> {
                     },
                     "max_tokens": {
                         "type": "integer",
-                        "description": "Maximum tokens after compression"
+                        "description": "Maximum after compression"
                     }
                 },
                 "required": ["path"]
