@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::path::{Component, Path};
 use std::process::Command;
+use std::time::Duration;
 
+use super::process::{self, Keep};
 use super::{error_result, success_result, ToolCallResult};
 use crate::mcp::security::{reject_option_like, validate_path};
 
@@ -87,7 +89,11 @@ const ALLOWED_BUILD_COMMANDS: &[&str] = &[
     "cargo", "npm", "yarn", "pnpm", "make", "cmake", "go", "mvn", "gradle", "pip", "poetry",
 ];
 
-pub fn run_build(root: &Path, custom_command: Option<&str>) -> ToolCallResult {
+pub fn run_build(
+    root: &Path,
+    custom_command: Option<&str>,
+    timeout_secs: Option<u64>,
+) -> ToolCallResult {
     if let Some(custom) = custom_command {
         let parts: Vec<&str> = custom.split_whitespace().collect();
         if parts.is_empty() {
@@ -115,12 +121,12 @@ pub fn run_build(root: &Path, custom_command: Option<&str>) -> ToolCallResult {
             }
         }
 
-        return run_command(root, cmd, &parts[1..], "Build");
+        return run_command(root, cmd, &parts[1..], "Build", timeout_secs);
     }
 
     let project_type = ProjectType::detect(root);
     match project_type.build_command() {
-        Some((cmd, args)) => run_command(root, cmd, &args, "Build"),
+        Some((cmd, args)) => run_command(root, cmd, &args, "Build", timeout_secs),
         None => error_result(&format!(
             "Could not detect project type. No Cargo.toml, package.json, or similar found.\nDetected: {}",
             project_type.display_name()
@@ -128,7 +134,12 @@ pub fn run_build(root: &Path, custom_command: Option<&str>) -> ToolCallResult {
     }
 }
 
-pub fn run_test(root: &Path, path: Option<&str>, filter: Option<&str>) -> ToolCallResult {
+pub fn run_test(
+    root: &Path,
+    path: Option<&str>,
+    filter: Option<&str>,
+    timeout_secs: Option<u64>,
+) -> ToolCallResult {
     let project_type = ProjectType::detect(root);
 
     let (cmd, mut args) = match project_type.test_command() {
@@ -193,7 +204,7 @@ pub fn run_test(root: &Path, path: Option<&str>, filter: Option<&str>) -> ToolCa
     }
 
     let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    run_command(root, cmd, &args_refs, "Test")
+    run_command(root, cmd, &args_refs, "Test", timeout_secs)
 }
 
 /// The `cargo test` arguments that run the tests in `path`.
@@ -240,7 +251,12 @@ fn rust_test_args(root: &Path, path: &str, filter: Option<&str>) -> Result<Vec<S
     }
 }
 
-pub fn run_lint(root: &Path, path: Option<&str>, fix: bool) -> ToolCallResult {
+pub fn run_lint(
+    root: &Path,
+    path: Option<&str>,
+    fix: bool,
+    timeout_secs: Option<u64>,
+) -> ToolCallResult {
     let project_type = ProjectType::detect(root);
 
     let (cmd, mut args) = match project_type.lint_command() {
@@ -295,7 +311,7 @@ pub fn run_lint(root: &Path, path: Option<&str>, fix: bool) -> ToolCallResult {
     }
 
     let args_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    run_command(root, cmd, &args_refs, "Lint")
+    run_command(root, cmd, &args_refs, "Lint", timeout_secs)
 }
 
 pub fn get_project_stats(root: &Path, path: Option<&str>) -> ToolCallResult {
@@ -353,60 +369,54 @@ pub fn get_project_stats(root: &Path, path: Option<&str>) -> ToolCallResult {
     success_result(result)
 }
 
-fn run_command(root: &Path, cmd: &str, args: &[&str], operation: &str) -> ToolCallResult {
-    let output = Command::new(cmd).args(args).current_dir(root).output();
+/// Time limit for a build, test, or lint command when the call sets none.
+const DEFAULT_TIMEOUT_SECS: u64 = 600;
+const MAX_TIMEOUT_SECS: u64 = 3600;
 
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            let stderr = String::from_utf8_lossy(&o.stderr);
+fn run_command(
+    root: &Path,
+    cmd: &str,
+    args: &[&str],
+    operation: &str,
+    timeout_secs: Option<u64>,
+) -> ToolCallResult {
+    let timeout = timeout_secs
+        .unwrap_or(DEFAULT_TIMEOUT_SECS)
+        .clamp(1, MAX_TIMEOUT_SECS);
+    let mut command = Command::new(cmd);
+    command.args(args).current_dir(root);
+    // Test runners print the failures and the summary last, so the end
+    // matters most.
+    let finished = match process::run(
+        &mut command,
+        Duration::from_secs(timeout),
+        Keep::ends(50, 250),
+        Keep::ends(50, 250),
+    ) {
+        Ok(finished) => finished,
+        Err(e) => return error_result(&format!("Failed to run {}: {}", cmd, e)),
+    };
 
-            let mut result = String::new();
-            result.push_str(&format!(
-                "{} Command: {} {}\n",
-                operation,
-                cmd,
-                args.join(" ")
-            ));
-            result.push_str(&format!("Exit Status: {}\n\n", o.status));
-
-            if !stdout.is_empty() {
-                result.push_str("Output:\n");
-                result.push_str(&head_and_tail(&stdout, 20, 80));
-                result.push('\n');
-            }
-
-            if !stderr.is_empty() {
-                result.push_str("\nErrors/Warnings:\n");
-                result.push_str(&head_and_tail(&stderr, 20, 30));
-            }
-
-            if o.status.success() {
-                success_result(result)
-            } else {
-                ToolCallResult {
-                    content: vec![super::ToolContent::text(result)],
-                    is_error: Some(true),
-                }
-            }
-        }
-        Err(e) => error_result(&format!("Failed to run {}: {}", cmd, e)),
+    let mut result = format!("{} Command: {} {}\n", operation, cmd, args.join(" "));
+    match finished.status {
+        Some(status) => result.push_str(&format!("Exit Status: {}\n\n", status)),
+        None => result.push_str(&format!(
+            "Stopped after {timeout} seconds without finishing. \
+             Set timeout_secs, up to {MAX_TIMEOUT_SECS}, to allow more time.\n\n"
+        )),
     }
-}
-
-/// Shorten long output to its first `head` and last `tail` lines. Test runners
-/// print the failures and the summary last, so the end matters most.
-fn head_and_tail(text: &str, head: usize, tail: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() <= head + tail {
-        return lines.join("\n");
+    if !finished.stdout.is_empty() {
+        result.push_str(&format!("Output:\n{}\n", finished.stdout.text()));
     }
-    let omitted = lines.len() - head - tail;
-    format!(
-        "{}\n... ({omitted} lines omitted)\n{}",
-        lines[..head].join("\n"),
-        lines[lines.len() - tail..].join("\n")
-    )
+    if !finished.stderr.is_empty() {
+        result.push_str(&format!("\nErrors/Warnings:\n{}", finished.stderr.text()));
+    }
+
+    if finished.status.is_some_and(|status| status.success()) {
+        success_result(result)
+    } else {
+        error_result(&result)
+    }
 }
 
 #[derive(Default)]
@@ -529,15 +539,6 @@ fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn long_output_keeps_its_start_and_its_end() {
-        assert_eq!(head_and_tail("a\nb\nc\n", 1, 2), "a\nb\nc");
-        assert_eq!(
-            head_and_tail("a\nb\nc\nd\ne\n", 1, 2),
-            "a\n... (2 lines omitted)\nd\ne"
-        );
-    }
-
     fn rust_project(files: &[&str]) -> tempfile::TempDir {
         let temp = tempfile::tempdir().unwrap();
         let manifest = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n[workspace]\n";
@@ -597,7 +598,7 @@ mod tests {
     fn rust_lint_leaves_the_path_out() {
         let project = rust_project(&["src/lib.rs"]);
 
-        let result = run_lint(project.path(), Some("src/lib.rs"), false);
+        let result = run_lint(project.path(), Some("src/lib.rs"), false, None);
         assert!(
             result.content[0]
                 .text
@@ -605,5 +606,20 @@ mod tests {
             "{}",
             result.content[0].text
         );
+    }
+
+    #[test]
+    fn a_command_that_never_ends_is_stopped() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("Makefile"), "hang:\n\t@sleep 300\n").unwrap();
+        if Command::new("make").arg("--version").output().is_err() {
+            return;
+        }
+
+        let result = run_build(project.path(), Some("make hang"), Some(1));
+
+        assert_eq!(result.is_error, Some(true));
+        let text = &result.content[0].text;
+        assert!(text.contains("Stopped after 1 seconds"), "{text}");
     }
 }

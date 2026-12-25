@@ -3,10 +3,12 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 use regex::Regex;
 
-use super::file::SEARCH_NO_MATCH;
+use super::file::run_search;
+use super::process::{self, Keep};
 use super::{error_result, success_result, ToolCallResult};
 use crate::mcp::security::validate_path;
 
@@ -186,44 +188,29 @@ pub fn get_references(root: &Path, path: &str, symbol: &str) -> ToolCallResult {
         ("grep", vec!["-rn", "-w", "--", symbol])
     };
 
-    let output = Command::new(cmd).args(&args).current_dir(root).output();
-
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-
-            if stdout.is_empty() {
-                if !o.status.success() && o.status.code() != Some(SEARCH_NO_MATCH) {
-                    let stderr = String::from_utf8_lossy(&o.stderr);
-                    return error_result(&format!("Search error: {}", stderr.trim()));
-                }
-                return success_result(format!("No references found for '{}'", symbol));
-            }
-
-            let lines: Vec<&str> = stdout.lines().take(50).collect();
-            let total = stdout.lines().count();
-
-            let mut result = String::new();
-            result.push_str(&format!(
-                "References to '{}' ({} found):\n\n",
-                symbol,
-                total.min(50)
-            ));
-
-            for line in lines {
-                result.push_str(line);
-                result.push('\n');
-            }
-
-            if total > 50 {
-                result.push_str(&format!("\n... and {} more references", total - 50));
-            }
-
-            success_result(result)
-        }
-        Err(e) => error_result(&format!("Failed to search for references: {}", e)),
+    let mut command = Command::new(cmd);
+    command.args(&args).current_dir(root);
+    let found = match run_search(&mut command, symbol, MAX_REFERENCES) {
+        Ok(found) => found,
+        Err(e) => return error_result(&e),
+    };
+    if found.is_empty() {
+        return success_result(format!("No references found for '{}'", symbol));
     }
+
+    let mut result = format!(
+        "References to '{}' ({} found):\n\n{}\n",
+        symbol,
+        found.total.min(MAX_REFERENCES),
+        found.text()
+    );
+    if found.omitted() > 0 {
+        result.push_str(&format!("\n... and {} more references", found.omitted()));
+    }
+    success_result(result)
 }
+
+const MAX_REFERENCES: usize = 50;
 
 /// Best-effort diagnostics that try a language-specific tool for the file type.
 pub fn get_diagnostics(root: &Path, path: &str) -> ToolCallResult {
@@ -238,79 +225,73 @@ pub fn get_diagnostics(root: &Path, path: &str) -> ToolCallResult {
 
     let ext = canonical.extension().and_then(|e| e.to_str()).unwrap_or("");
 
-    let output = match ext {
-        "rs" => Command::new("cargo")
-            .args(["check", "--message-format=short"])
-            .current_dir(root)
-            .output(),
+    let mut command = match ext {
+        "rs" => {
+            let mut command = Command::new("cargo");
+            command.args(["check", "--message-format=short"]);
+            command
+        }
+        // The canonical (absolute) path is passed so a `-`-prefixed name
+        // cannot be parsed as a flag.
+        "py" if is_installed("ruff", &["--version"]) => {
+            let mut command = Command::new("ruff");
+            command.arg("check").arg(&canonical);
+            command
+        }
+        "py" if is_installed("flake8", &["--version"]) => {
+            let mut command = Command::new("flake8");
+            command.arg(&canonical);
+            command
+        }
         "py" => {
-            // Pass the canonical (absolute) path so a `-`-prefixed name cannot
-            // be parsed as a flag.
-            if Command::new("ruff").arg("--version").output().is_ok() {
-                Command::new("ruff")
-                    .arg("check")
-                    .arg(&canonical)
-                    .current_dir(root)
-                    .output()
-            } else if Command::new("flake8").arg("--version").output().is_ok() {
-                Command::new("flake8")
-                    .arg(&canonical)
-                    .current_dir(root)
-                    .output()
-            } else {
-                return success_result(
-                    "No Python linter found (install ruff or flake8)".to_string(),
-                );
-            }
+            return success_result("No Python linter found (install ruff or flake8)".to_string());
         }
-        "ts" | "tsx" => Command::new("npx")
-            .args(["tsc", "--noEmit"])
-            .arg(&canonical)
-            .current_dir(root)
-            .output(),
-        "js" | "jsx" => {
-            if Command::new("npx")
-                .arg("eslint")
-                .arg("--version")
-                .output()
-                .is_ok()
-            {
-                Command::new("npx")
-                    .args(["eslint", "--format", "compact"])
-                    .arg(&canonical)
-                    .current_dir(root)
-                    .output()
-            } else {
-                return success_result("ESLint not found".to_string());
-            }
+        "ts" | "tsx" => {
+            let mut command = Command::new("npx");
+            command.args(["tsc", "--noEmit"]).arg(&canonical);
+            command
         }
+        "js" | "jsx" if is_installed("npx", &["eslint", "--version"]) => {
+            let mut command = Command::new("npx");
+            command
+                .args(["eslint", "--format", "compact"])
+                .arg(&canonical);
+            command
+        }
+        "js" | "jsx" => return success_result("ESLint not found".to_string()),
         _ => {
             return success_result(format!("No diagnostic tool available for .{} files", ext));
         }
     };
+    command.current_dir(root);
 
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            let stderr = String::from_utf8_lossy(&o.stderr);
-
-            let combined = if !stdout.is_empty() {
-                stdout.to_string()
-            } else {
-                stderr.to_string()
-            };
-
-            if combined.trim().is_empty() {
-                success_result(format!("No diagnostics for {}", path))
-            } else {
-                let mut result = String::new();
-                result.push_str(&format!("Diagnostics for {}:\n\n", path));
-                result.push_str(&combined);
-                success_result(result)
-            }
-        }
-        Err(e) => error_result(&format!("Failed to run diagnostic tool: {}", e)),
+    let limit = DIAGNOSTICS_TIMEOUT;
+    let finished = match process::run(&mut command, limit, Keep::all(), Keep::all()) {
+        Ok(finished) => finished,
+        Err(e) => return error_result(&format!("Failed to run diagnostic tool: {}", e)),
+    };
+    if finished.status.is_none() {
+        return error_result(&format!(
+            "Diagnostics stopped after {} seconds without finishing",
+            DIAGNOSTICS_TIMEOUT.as_secs()
+        ));
     }
+    let output = if finished.stdout.is_empty() {
+        finished.stderr.text()
+    } else {
+        finished.stdout.text()
+    };
+    if output.trim().is_empty() {
+        success_result(format!("No diagnostics for {}", path))
+    } else {
+        success_result(format!("Diagnostics for {}:\n\n{}", path, output))
+    }
+}
+
+const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn is_installed(program: &str, version_args: &[&str]) -> bool {
+    Command::new(program).args(version_args).output().is_ok()
 }
 
 pub fn extract_symbols(content: &str, ext: &str) -> Vec<CodeSymbol> {

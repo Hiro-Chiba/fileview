@@ -9,6 +9,7 @@ pub mod dependency;
 pub mod dependency;
 pub mod file;
 pub mod git;
+mod process;
 pub mod project;
 pub mod workspace;
 

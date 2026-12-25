@@ -112,13 +112,21 @@ fn file_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "read_file",
-            description: "Read content of a file",
+            description: "Read content of a file, or a range of its lines",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
                         "description": "Relative path to the file"
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "First line to read, counted from 1 (optional)"
+                    },
+                    "max_lines": {
+                        "type": "integer",
+                        "description": "Number of lines to read (optional)"
                     }
                 },
                 "required": ["path"]
@@ -499,6 +507,10 @@ fn project_tools() -> Vec<ToolDefinition> {
                     "command": {
                         "type": "string",
                         "description": "Custom build command (optional, auto-detects by default)"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit in seconds. Default: 600, maximum: 3600"
                     }
                 }
             }),
@@ -517,6 +529,10 @@ fn project_tools() -> Vec<ToolDefinition> {
                     "filter": {
                         "type": "string",
                         "description": "Test name filter pattern (optional)"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit in seconds. Default: 600, maximum: 3600"
                     }
                 }
             }),
@@ -535,6 +551,10 @@ fn project_tools() -> Vec<ToolDefinition> {
                     "fix": {
                         "type": "boolean",
                         "description": "Attempt to auto-fix issues. Default: false"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit in seconds. Default: 600, maximum: 3600"
                     }
                 }
             }),

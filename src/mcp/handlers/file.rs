@@ -1,14 +1,20 @@
 //! File operation handlers
 
 use std::fs;
+use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
+use regex::Regex;
+
+use super::process::{self, Excerpt, Keep};
 use super::{error_result, success_result, ToolCallResult, ToolContent};
 use crate::mcp::security::{
     is_sensitive_path, is_sensitive_target, truncate_entry_name, validate_delete_path,
     validate_new_path, validate_path,
 };
+use crate::util::{utf8_prefix, utf8_suffix};
 
 pub fn list_directory(root: &Path, path: Option<&str>) -> ToolCallResult {
     let target = match path {
@@ -75,7 +81,14 @@ fn write_tree<W: std::io::Write>(
     crate::integrate::tree::print_tree_recursive_pub(out, path, "", depth, 0, false)
 }
 
-pub fn read_file(root: &Path, path: &str) -> ToolCallResult {
+/// Read a whole file, or up to `max_lines` lines from `start_line` (counted
+/// from 1) on.
+pub fn read_file(
+    root: &Path,
+    path: &str,
+    start_line: Option<usize>,
+    max_lines: Option<usize>,
+) -> ToolCallResult {
     let canonical = match validate_path(root, path) {
         Ok(p) => p,
         Err(e) => return error_result(&e.to_string()),
@@ -85,10 +98,41 @@ pub fn read_file(root: &Path, path: &str) -> ToolCallResult {
         return error_result("Path is a directory, not a file");
     }
 
-    match fs::read_to_string(&canonical) {
+    let content = if start_line.is_none() && max_lines.is_none() {
+        fs::read_to_string(&canonical)
+    } else {
+        let start = start_line.unwrap_or(1).max(1);
+        read_lines(&canonical, start, max_lines.unwrap_or(usize::MAX))
+    };
+    match content {
         Ok(content) => success_result(content),
         Err(e) => error_result(&format!("Failed to read file: {}", e)),
     }
+}
+
+fn read_lines(path: &Path, start: usize, max_lines: usize) -> io::Result<String> {
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    for passed in 0..start - 1 {
+        if reader.skip_until(b'\n')? == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("start_line {start} is past the end, the file has {passed} lines"),
+            ));
+        }
+    }
+
+    let mut content = String::new();
+    let mut lines = 0;
+    while lines < max_lines && reader.read_line(&mut content)? > 0 {
+        lines += 1;
+    }
+    if !reader.fill_buf()?.is_empty() {
+        content.push_str(&format!(
+            "\n... (more lines follow; pass start_line={} to read on)",
+            start + lines
+        ));
+    }
+    Ok(content)
 }
 
 pub fn read_files(root: &Path, paths: &[&str]) -> ToolCallResult {
@@ -216,10 +260,6 @@ pub fn delete_file(root: &Path, path: &str, recursive: bool, use_trash: bool) ->
     }
 }
 
-/// Exit code of both `rg` and `grep` when the search ran and matched nothing.
-/// Higher codes are failures, such as an invalid pattern.
-pub(super) const SEARCH_NO_MATCH: i32 = 1;
-
 /// Maximum search pattern length (prevent ReDoS)
 const MAX_SEARCH_PATTERN_LEN: usize = 500;
 
@@ -253,50 +293,100 @@ pub fn search_code(root: &Path, pattern: &str, path: Option<&str>) -> ToolCallRe
         None => root.to_path_buf(),
     };
 
-    let output = Command::new(cmd)
-        .args(&args)
-        .arg(&search_path)
-        .current_dir(root)
-        .output();
-
-    match output {
-        Ok(o) => {
-            let stdout = String::from_utf8_lossy(&o.stdout);
-            let stderr = String::from_utf8_lossy(&o.stderr);
-
-            if !o.status.success() && stdout.is_empty() {
-                if o.status.code() != Some(SEARCH_NO_MATCH) {
-                    return error_result(&format!("Search error: {}", stderr.trim()));
-                }
-                return success_result(format!("No matches found for pattern: {}", pattern));
-            }
-
-            let lines: Vec<&str> = stdout.lines().take(100).collect();
-            let total_matches = stdout.lines().count();
-
-            let mut result = String::new();
-            result.push_str(&format!(
-                "Search results for '{}' ({} matches):\n\n",
-                pattern,
-                total_matches.min(100)
-            ));
-
-            for line in &lines {
-                result.push_str(line);
-                result.push('\n');
-            }
-
-            if total_matches > 100 {
-                result.push_str(&format!(
-                    "\n... and {} more matches (showing first 100)",
-                    total_matches - 100
-                ));
-            }
-
-            success_result(result)
-        }
-        Err(e) => error_result(&format!("Failed to run search: {}", e)),
+    let mut command = Command::new(cmd);
+    command.args(&args).arg(&search_path).current_dir(root);
+    let found = match run_search(&mut command, pattern, MAX_SEARCH_RESULTS) {
+        Ok(found) => found,
+        Err(e) => return error_result(&e),
+    };
+    if found.is_empty() {
+        return success_result(format!("No matches found for pattern: {}", pattern));
     }
+
+    let mut result = format!(
+        "Search results for '{}' ({} matches):\n\n{}\n",
+        pattern,
+        found.total.min(MAX_SEARCH_RESULTS),
+        found.text()
+    );
+    if found.omitted() > 0 {
+        result.push_str(&format!(
+            "\n... and {} more matches (showing first {})",
+            found.omitted(),
+            MAX_SEARCH_RESULTS
+        ));
+    }
+    success_result(result)
+}
+
+const MAX_SEARCH_RESULTS: usize = 100;
+
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Exit code of both `rg` and `grep` when the search ran and matched nothing.
+/// Higher codes are failures, such as an invalid pattern.
+const SEARCH_NO_MATCH: i32 = 1;
+
+/// Run `rg` or `grep` and keep the first `limit` matches. The error is the
+/// message for the caller. Matches found before a failure are still returned.
+pub(super) fn run_search(
+    command: &mut Command,
+    pattern: &str,
+    limit: usize,
+) -> Result<Excerpt, String> {
+    let pattern = Regex::new(pattern).ok();
+    let shorten = move |line: &str| shorten_match(line, pattern.as_ref());
+    let finished = process::run(
+        command,
+        SEARCH_TIMEOUT,
+        Keep::head(limit).shortened_by(shorten),
+        Keep::head(20),
+    )
+    .map_err(|e| format!("Failed to run search: {}", e))?;
+    match finished.status {
+        None => Err(format!(
+            "Search stopped after {} seconds without finishing. Search a smaller path.",
+            SEARCH_TIMEOUT.as_secs()
+        )),
+        Some(status)
+            if finished.stdout.is_empty()
+                && !status.success()
+                && status.code() != Some(SEARCH_NO_MATCH) =>
+        {
+            Err(format!("Search error: {}", finished.stderr.text().trim()))
+        }
+        Some(_) => Ok(finished.stdout),
+    }
+}
+
+/// Longest line shown whole. Source lines stay far below it, while a minified
+/// file can hold megabytes in one line and fill the answer with one match.
+const MAX_MATCH_LINE: usize = 2000;
+
+/// Show only the surroundings of the match in a line over the limit, and say
+/// where the whole line is.
+fn shorten_match(line: &str, pattern: Option<&Regex>) -> Option<String> {
+    if line.len() <= MAX_MATCH_LINE {
+        return None;
+    }
+    // `path:12:text`, or `12:text` when a single file was searched.
+    let location = Regex::new(r"^(?:.*?:)??(\d+):").ok()?.captures(line);
+    let (text_start, number) = match &location {
+        Some(found) => (found.get(0)?.end(), found.get(1)?.as_str()),
+        None => (0, "1"),
+    };
+    let (location, text) = line.split_at(text_start);
+    let found = pattern
+        .and_then(|pattern| pattern.find(text))
+        .map_or(0, |found| found.start());
+    let around = MAX_MATCH_LINE / 2;
+    let before = utf8_suffix(&text[..found], around);
+    let after = utf8_prefix(&text[found..], around);
+    Some(format!(
+        "{location}... {before}{after} ... (shortened, the line has {} bytes; \
+         read_file with start_line={number} and max_lines=1 returns all of it)",
+        text.len()
+    ))
 }
 
 #[cfg(test)]
@@ -304,6 +394,47 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn read_file_returns_the_requested_lines() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("a.txt"), "1\n2\n3").unwrap();
+        let read = |start, max| read_file(temp.path(), "a.txt", start, max);
+        let text = |start, max| read(start, max).content[0].text.clone();
+
+        assert_eq!(text(None, None), "1\n2\n3");
+        assert_eq!(text(Some(3), None), "3");
+        assert_eq!(text(Some(2), Some(2)), "2\n3");
+        assert!(text(None, Some(1)).starts_with("1\n\n... (more lines follow"));
+        assert!(text(None, Some(1)).contains("start_line=2 "));
+        assert_eq!(read(Some(5), None).is_error, Some(true));
+    }
+
+    #[test]
+    fn read_file_returns_large_files_whole() {
+        let temp = tempdir().unwrap();
+        let content = "line\n".repeat(200_000);
+        fs::write(temp.path().join("large.txt"), &content).unwrap();
+
+        let result = read_file(temp.path(), "large.txt", None, None);
+        assert_eq!(result.content[0].text, content);
+    }
+
+    #[test]
+    fn a_match_in_a_minified_line_is_shown_with_its_surroundings() {
+        let temp = tempdir().unwrap();
+        let minified = format!("{}needle(1);{}", "a".repeat(300_000), "b".repeat(300_000));
+        fs::write(temp.path().join("app.js"), format!("first\n{minified}\n")).unwrap();
+
+        let text = &search_code(temp.path(), "needle", None).content[0].text;
+        assert!(text.len() < 3_000, "{}", text.len());
+        assert!(text.contains("aaneedle(1);bb"), "{text}");
+        assert!(text.contains("app.js:2:"), "{text}");
+        assert!(
+            text.contains("600010 bytes") && text.contains("start_line=2"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn search_code_reports_an_invalid_pattern_as_an_error() {
