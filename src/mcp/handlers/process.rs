@@ -6,6 +6,8 @@
 use std::collections::VecDeque;
 use std::io::{self, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -91,6 +93,41 @@ pub struct Finished {
     pub stderr: Excerpt,
 }
 
+/// Process group of the running command, or 0.
+#[cfg(unix)]
+static RUNNING_GROUP: AtomicI32 = AtomicI32::new(0);
+
+/// Take the running command down when a signal ends the server. The command has
+/// a group of its own, so a signal to the server's group does not reach it.
+#[cfg(unix)]
+pub fn stop_command_on_exit() {
+    extern "C" fn stop_and_exit(signal: libc::c_int) {
+        let group = RUNNING_GROUP.load(Ordering::SeqCst);
+        // SAFETY: only async-signal-safe functions are called. The raised
+        // signal ends the process with its default action after the return.
+        unsafe {
+            if group > 0 {
+                libc::kill(-group, libc::SIGKILL);
+            }
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+    }
+    let handler = stop_and_exit as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        // SAFETY: the handler above is async-signal-safe.
+        unsafe {
+            // An ignored signal, as under nohup, stays ignored.
+            if libc::signal(signal, handler) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn stop_command_on_exit() {}
+
 /// Run `command` to its end or to `limit`, whichever comes first.
 pub fn run(
     command: &mut Command,
@@ -107,6 +144,8 @@ pub fn run(
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     let mut child = command.spawn()?;
+    #[cfg(unix)]
+    RUNNING_GROUP.store(child.id() as i32, Ordering::SeqCst);
     let stdout = Collector::start(child.stdout.take(), stdout);
     let stderr = Collector::start(child.stderr.take(), stderr);
 
@@ -127,6 +166,8 @@ pub fn run(
         }
         thread::sleep(POLL);
     };
+    #[cfg(unix)]
+    RUNNING_GROUP.store(0, Ordering::SeqCst);
     let deadline = Instant::now() + DRAIN;
     Ok(Finished {
         status,

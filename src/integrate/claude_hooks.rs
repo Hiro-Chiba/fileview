@@ -101,9 +101,12 @@ fn remove_hook(settings: &mut Value) -> bool {
         !(ours && hooks.is_empty())
     });
     if removed && entries.is_empty() {
-        events.remove("PostToolUse");
+        // Plain `remove` moves the last key into the gap.
+        events.shift_remove("PostToolUse");
         if events.is_empty() {
-            settings.as_object_mut().map(|all| all.remove("hooks"));
+            settings
+                .as_object_mut()
+                .map(|all| all.shift_remove("hooks"));
         }
     }
     removed
@@ -172,6 +175,26 @@ mod tests {
 
         claude_hooks(Some(&path), true).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn removing_the_only_hook_keeps_the_order_of_later_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        fs::write(&path, r#"{"model": "x"}"#).unwrap();
+        claude_hooks(Some(&path), false).unwrap();
+        let mut settings: Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        for key in ["env", "theme", "zeta"] {
+            settings[key] = json!(1);
+        }
+        fs::write(&path, settings.to_string()).unwrap();
+
+        claude_hooks(Some(&path), true).unwrap();
+
+        let settings: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let keys: Vec<_> = settings.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["model", "env", "theme", "zeta"]);
     }
 
     #[test]
