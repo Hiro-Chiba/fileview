@@ -241,6 +241,10 @@ Closes #123
 3. No merge conflicts.
 4. Merge into `main` with a merge commit.
 
+CI also compares the speed, memory, and AI token use of every code change with
+its base. See
+[Performance Check on Pull Requests](docs/BENCHMARKS.md#performance-check-on-pull-requests).
+
 ### Merge Strategy
 
 - **Create a merge commit**: the commits of the PR are kept as they are, so

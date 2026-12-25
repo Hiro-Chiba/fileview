@@ -1,0 +1,116 @@
+name: Performance
+
+# Builds the pull request and its base with the release profile and compares
+# them on one runner: startup, key response, memory, idle CPU, binary size, and
+# the tokens an AI agent spends on the MCP tools. No AI is called. Called from
+# ci.yml only, for pull requests.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compare:
+    name: Compare with base
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To read the Perf-accept lines in the description.
+      pull-requests: read
+    steps:
+      # A pull request is checked out as a merge commit, whose first parent is
+      # the base it would be merged into.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check out the base
+        id: base
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: perf
+      - name: Find the base build
+        id: cache
+        uses: actions/cache@v5
+        with:
+          path: perf/base/fv
+          key: perf-base-${{ runner.os }}-${{ steps.base.outputs.sha }}
+      # Both builds share one target directory, so dependencies are built once.
+      # Cargo goes by file times and would take the base build for the pull
+      # request's, so fileview itself is removed in between.
+      - name: Build the base
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          cargo build --release --locked --target-dir "$GITHUB_WORKSPACE/target"
+          install -D "$GITHUB_WORKSPACE/target/release/fv" "$GITHUB_WORKSPACE/perf/base/fv"
+      - name: Build the pull request
+        run: |
+          cargo clean --release --package fileview
+          cargo build --release --locked
+          install -D target/release/fv perf/head/fv
+      - name: Ensure content search runtime is available
+        run: command -v rg || sudo apt-get install --yes ripgrep
+      # Read now rather than taken from the event, so that a re-run sees an
+      # edited description.
+      - name: Read accepted increases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.body // ""' > perf/accepted.txt
+      - name: Compare
+        run: |
+          python3 scripts/perf_compare.py --base perf/base/fv --head perf/head/fv \
+            --accepted perf/accepted.txt --report perf/report.md
+      - name: Show the report
+        if: always()
+        run: test ! -f perf/report.md || cat perf/report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: performance-report
+          path: perf/report.md
+          if-no-files-found: ignore
+
+  # Separate from the job that runs the pull request's code, so that code never
+  # sees a token that can write. A fork's token cannot write at all, and its
+  # report stays in the job summary.
+  comment:
+    name: Comment
+    needs: compare
+    if: >-
+      always() && needs.compare.result != 'cancelled'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - id: report
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: performance-report
+      - name: Create or update the comment
+        if: steps.report.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- performance-report -->'
+          { echo "$marker"; cat report.md; } > body.md
+          id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" \
+            | head -n 1)"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md --silent
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" -F body=@body.md --silent
+          fi
