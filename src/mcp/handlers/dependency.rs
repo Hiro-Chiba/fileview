@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ignore::WalkBuilder;
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
 use petgraph::Direction;
@@ -19,7 +20,7 @@ pub fn get_dependency_graph(root: &Path, path: &str, depth: Option<usize>) -> To
 
     let max_depth = depth.unwrap_or(2);
 
-    let (graph, node_indices, _) = build_dependency_graph(root, &canonical, max_depth);
+    let (graph, node_indices, _) = build_dependency_graph(root, &[canonical], max_depth);
     // Nodes hold canonical paths, while the root may not be canonical.
     let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
 
@@ -109,6 +110,10 @@ pub fn get_import_tree(root: &Path, path: &str) -> ToolCallResult {
 }
 
 pub fn find_circular_deps(root: &Path, path: Option<&str>) -> ToolCallResult {
+    // Resolved imports are canonical, so the files walked from the root have
+    // to be as well, or one file would become two nodes.
+    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = root_canonical.as_path();
     let start_path = match path {
         Some(p) => match validate_path(root, p) {
             Ok(path) => path,
@@ -142,14 +147,13 @@ pub fn find_circular_deps(root: &Path, path: Option<&str>) -> ToolCallResult {
         cycles.len()
     ));
 
-    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for (i, cycle) in cycles.iter().enumerate() {
         result.push_str(&format!("Cycle {}:\n", i + 1));
 
         let paths: Vec<String> = cycle
             .iter()
             .filter_map(|&idx| index_to_path.get(&idx))
-            .map(|p| relative_display(root, &root_canonical, p))
+            .map(|p| relative_display(root, root, p))
             .collect();
 
         for path in &paths {
@@ -166,7 +170,7 @@ pub fn find_circular_deps(root: &Path, path: Option<&str>) -> ToolCallResult {
 
 fn build_dependency_graph(
     root: &Path,
-    start: &Path,
+    starts: &[PathBuf],
     max_depth: usize,
 ) -> (
     DiGraph<PathBuf, ()>,
@@ -258,16 +262,18 @@ fn build_dependency_graph(
         }
     }
 
-    add_deps(
-        &mut graph,
-        &mut node_indices,
-        &mut index_to_path,
-        &mut visited,
-        root,
-        start,
-        0,
-        max_depth,
-    );
+    for start in starts {
+        add_deps(
+            &mut graph,
+            &mut node_indices,
+            &mut index_to_path,
+            &mut visited,
+            root,
+            start,
+            0,
+            max_depth,
+        );
+    }
 
     (graph, node_indices, index_to_path)
 }
@@ -281,7 +287,23 @@ fn build_comprehensive_graph(
     HashMap<NodeIndex, PathBuf>,
 ) {
     // Use a larger depth for comprehensive analysis
-    build_dependency_graph(root, start, 10)
+    build_dependency_graph(root, &source_files(start), 10)
+}
+
+/// `start` itself when it is a file, otherwise the source files at any depth
+/// below it. Hidden and ignored paths are left out, and so is `node_modules`
+/// where no ignore file lists it.
+fn source_files(start: &Path) -> Vec<PathBuf> {
+    WalkBuilder::new(start)
+        .require_git(false)
+        .sort_by_file_path(|a, b| a.cmp(b))
+        .filter_entry(|entry| entry.depth() == 0 || entry.file_name() != "node_modules")
+        .build()
+        .flatten()
+        .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
+        .map(|entry| entry.into_path())
+        .filter(|path| path == start || is_source_file(path))
+        .collect()
 }
 
 fn is_source_file(path: &Path) -> bool {
@@ -465,4 +487,47 @@ fn relative_display(root: &Path, root_canonical: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .display()
         .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, path: &str, content: &str) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    fn write_cycle(root: &Path, dir: &str) {
+        write(root, &format!("{dir}/x.ts"), "import { y } from './y';\n");
+        write(root, &format!("{dir}/y.ts"), "import { x } from './x';\n");
+    }
+
+    #[test]
+    fn circular_deps_are_found_below_the_starting_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        write_cycle(temp.path(), "src/deep");
+
+        for path in [None, Some("src"), Some("src/deep"), Some("src/deep/x.ts")] {
+            let text = &find_circular_deps(temp.path(), path).content[0].text;
+            assert!(text.contains("1 cycle(s)"), "{path:?}: {text}");
+            assert!(
+                text.contains("x.ts") && text.contains("y.ts"),
+                "{path:?}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn circular_deps_skip_ignored_files_and_count_only_files() {
+        let temp = tempfile::tempdir().unwrap();
+        write(temp.path(), ".gitignore", "dist/\n");
+        write_cycle(temp.path(), "dist");
+        write_cycle(temp.path(), "node_modules/pkg");
+        write(temp.path(), "src/main.ts", "export {};\n");
+
+        let text = &find_circular_deps(temp.path(), None).content[0].text;
+        assert_eq!(text, "No circular dependencies found (analyzed 1 files)");
+    }
 }
