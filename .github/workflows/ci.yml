@@ -63,13 +63,22 @@ jobs:
     if: needs.classify.outputs.rust == 'true'
     uses: ./.github/workflows/ci-msrv.yml
 
+  perf:
+    needs: classify
+    # There is no base to compare with on a push.
+    if: github.event_name == 'pull_request' && needs.classify.outputs.rust == 'true'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/ci-perf.yml
+
   # The single required status check. Skipped checks pass, so a PR that
   # only touches docs or demos goes green without building. Any other result
   # blocks the merge, including "abandoned", which GitHub reports when a job
   # never gets a runner.
   ci-success:
     name: CI Success
-    needs: [classify, lint, test, msrv]
+    needs: [classify, lint, test, msrv, perf]
     runs-on: ubuntu-latest
     if: always()
     steps:

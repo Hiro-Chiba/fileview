@@ -1,7 +1,7 @@
 name: Lint
 
-# Formatting, clippy with and without default features, and rustdoc on a
-# single runner for fast feedback. Called from ci.yml only.
+# Formatting, rustdoc, and clippy for every supported OS, with and without
+# default features. Called from ci.yml only.
 on:
   workflow_call:
 
@@ -31,3 +31,33 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --no-deps
+
+  # Some code is compiled only on Windows or only on Unix. Clippy reads it for
+  # another OS without running there, which spares the slow Windows runners and
+  # the scarce macOS ones.
+  platform:
+    name: Lint (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS
+            target: aarch64-apple-darwin
+          # Clippy sees the same code as for the msvc target of the release,
+          # whose C dependencies cannot be configured on Linux.
+          - label: Windows
+            target: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: clippy
+        env:
+          # Clippy never links, so the C dependencies need no real compiler.
+          CC: "true"
+          AR: "true"
+        run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
