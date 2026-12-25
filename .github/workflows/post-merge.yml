@@ -1,7 +1,8 @@
 name: Post-merge
 
 # Slower checks that do not gate pull requests: the RustSec audit and code
-# coverage. They run on every push to main, as they did inside ci.yml.
+# coverage. They run on every push to main, as they did inside ci.yml. The
+# release build for the performance check of later pull requests is saved here.
 on:
   push:
     branches: [main]
@@ -28,6 +29,8 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v7
+      # Keeps the installed cargo-audit, which takes over two minutes to build.
+      - uses: Swatinem/rust-cache@v2
       - uses: rustsec/audit-check@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -50,3 +53,21 @@ jobs:
           files: cobertura.xml
           fail_ci_if_error: false
           verbose: true
+
+  performance-base:
+    name: Performance Base
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf
+      - run: |
+          cargo build --release --locked
+          install -D target/release/fv perf/base/fv
+      # The same path and key as in ci-perf.yml.
+      - uses: actions/cache/save@v5
+        with:
+          path: perf/base/fv
+          key: perf-base-${{ runner.os }}-${{ github.sha }}
