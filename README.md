@@ -14,7 +14,7 @@
 FileView is a small, fast file browser for the terminal. Next to an agent such as
 Claude Code, it shows the file being edited and its diff without a key press.
 
-- **Light and fast:** it opens in 7 ms with 8 MB of memory, less than every other file manager with a built-in preview that we [measured](docs/BENCHMARKS.md#results).
+- **Light and fast:** it opens a small folder in 7 ms with 8 MB of memory on Linux, less than every other file manager with a built-in preview that we [measured](docs/BENCHMARKS.md#results).
 - **Easy to follow:** it stays on a file for a few seconds, and `Alt+A` turns it off.
 - **Free for the agent:** following Claude Code uses none of its tokens.
 
