@@ -92,10 +92,12 @@ fn append_event(activity_log: &Path, event: &ActivityEvent) -> std::io::Result<(
     #[cfg(unix)]
     opts.mode(0o600);
     let mut file = opts.open(activity_log)?;
-    let line = serde_json::to_string(event)
+    let mut line = serde_json::to_string(event)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    writeln!(file, "{}", line)?;
-    Ok(())
+    // One write for the whole line. `writeln!` writes the line break on its own,
+    // and several hooks running at once then mix up their lines.
+    line.push('\n');
+    file.write_all(line.as_bytes())
 }
 
 #[cfg(test)]
@@ -103,6 +105,27 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn events_written_at_the_same_time_stay_on_their_own_lines() {
+        let tmp = TempDir::new().unwrap();
+        let log = tmp.path().join("activity.jsonl");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..200 {
+                        append_event(&log, &ActivityEvent::now("test", "Read", None)).unwrap();
+                    }
+                });
+            }
+        });
+
+        let content = fs::read_to_string(&log).unwrap();
+        assert_eq!(content.lines().count(), 1600);
+        for line in content.lines() {
+            serde_json::from_str::<ActivityEvent>(line).unwrap();
+        }
+    }
 
     #[test]
     fn emit_appends_only_when_path_is_inside_session_root() {
