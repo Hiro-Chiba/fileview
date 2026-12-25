@@ -372,28 +372,13 @@ fn run_command(root: &Path, cmd: &str, args: &[&str], operation: &str) -> ToolCa
 
             if !stdout.is_empty() {
                 result.push_str("Output:\n");
-                // Limit output to prevent huge responses
-                let lines: Vec<&str> = stdout.lines().take(100).collect();
-                result.push_str(&lines.join("\n"));
-                if stdout.lines().count() > 100 {
-                    result.push_str(&format!(
-                        "\n... ({} more lines)",
-                        stdout.lines().count() - 100
-                    ));
-                }
+                result.push_str(&head_and_tail(&stdout, 20, 80));
                 result.push('\n');
             }
 
             if !stderr.is_empty() {
                 result.push_str("\nErrors/Warnings:\n");
-                let lines: Vec<&str> = stderr.lines().take(50).collect();
-                result.push_str(&lines.join("\n"));
-                if stderr.lines().count() > 50 {
-                    result.push_str(&format!(
-                        "\n... ({} more lines)",
-                        stderr.lines().count() - 50
-                    ));
-                }
+                result.push_str(&head_and_tail(&stderr, 20, 30));
             }
 
             if o.status.success() {
@@ -407,6 +392,21 @@ fn run_command(root: &Path, cmd: &str, args: &[&str], operation: &str) -> ToolCa
         }
         Err(e) => error_result(&format!("Failed to run {}: {}", cmd, e)),
     }
+}
+
+/// Shorten long output to its first `head` and last `tail` lines. Test runners
+/// print the failures and the summary last, so the end matters most.
+fn head_and_tail(text: &str, head: usize, tail: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= head + tail {
+        return lines.join("\n");
+    }
+    let omitted = lines.len() - head - tail;
+    format!(
+        "{}\n... ({omitted} lines omitted)\n{}",
+        lines[..head].join("\n"),
+        lines[lines.len() - tail..].join("\n")
+    )
 }
 
 #[derive(Default)]
@@ -528,6 +528,15 @@ fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_output_keeps_its_start_and_its_end() {
+        assert_eq!(head_and_tail("a\nb\nc\n", 1, 2), "a\nb\nc");
+        assert_eq!(
+            head_and_tail("a\nb\nc\nd\ne\n", 1, 2),
+            "a\n... (2 lines omitted)\nd\ne"
+        );
+    }
 
     fn rust_project(files: &[&str]) -> tempfile::TempDir {
         let temp = tempfile::tempdir().unwrap();
