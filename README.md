@@ -7,12 +7,21 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![MSRV](https://img.shields.io/crates/msrv/fileview)](Cargo.toml)
 
-**Browse files, preview their contents, and search your project from the terminal.**
+**Watch your AI agent work, right next to it in the terminal.**
 
-![FileView terminal file browser demo](assets/demo.gif)
+![FileView follows an AI agent: the edited file is marked in the tree and its diff is shown next to it](assets/demo-live.gif)
 
-FileView shows text and image previews alongside your files, with Git status and
-keyboard or mouse navigation. No configuration is needed to get started.
+FileView is a small, fast file browser for the terminal. Next to a coding agent
+such as Claude Code, it moves to the file being edited and shows the diff, and
+you never have to touch a key. Without an agent, it is a file browser with
+previews, search, and Git status that needs no configuration.
+
+- **Easy to follow:** the view stays on a file for a few seconds instead of
+  jumping at every step, and leaves the screen to you when you press a key.
+  `Alt+A` turns it on or off.
+- **Light:** it opens a folder with 10,000 files in about 20 ms and uses about
+  15 MB of memory on Linux ([how this is measured](docs/BENCHMARKS.md#performance-check-on-pull-requests)).
+- **Free for the agent:** following Claude Code uses none of its tokens.
 
 [Download](https://github.com/Hiro-Chiba/fileview/releases/latest) · [Installation guide](docs/INSTALLATION.md) · [Changelog](CHANGELOG.md)
 
@@ -45,6 +54,28 @@ fv ./my-project
 | `?` | Show help |
 | `q` | Quit |
 
+## Next to an AI agent
+
+Let Claude Code report which files it reads and edits, once:
+
+```sh
+fv init claude-hooks
+```
+
+Restart Claude Code, then open the project in a second terminal or pane:
+
+```sh
+fv --follow-ai
+```
+
+Files the agent edited are marked with `●`, and the line below the tree says what
+it did last. `Alt+A` (`Option+A` on macOS) turns following on or off, and FileView
+remembers the choice. `fv init claude-hooks --remove` takes the setup out again.
+
+FileView can also be the agent's tool. `fv --mcp-server` lets any agent that
+supports MCP search the project, read files and Git status, and run builds and
+tests. See [Claude Code, MCP, and scripting](docs/CLAUDE_CODE.md).
+
 ## Search and preview
 
 Press `Ctrl+P` and type a filename. Use `ext:rs git:changed` to find Rust files
@@ -74,7 +105,9 @@ panes show the raw source.
 
 ## A closer look
 
-Each clip below was recorded with the tapes in [`demo/`](demo/README.md).
+![FileView terminal file browser demo](assets/demo.gif)
+
+These clips were recorded with the tapes in [`demo/`](demo/README.md).
 
 <details>
 <summary>Previews for code, images, SVG, video, PDF, archives, and data files</summary>
@@ -122,6 +155,13 @@ Each clip below was recorded with the tapes in [`demo/`](demo/README.md).
 - [Performance measurements](docs/BENCHMARKS.md) and [changelog](CHANGELOG.md)
 - [Security model](docs/SECURITY.md) and [stability policy](docs/STABILITY.md)
 - [Contributing](CONTRIBUTING.md)
+
+## How it is built
+
+FileView is developed with the help of AI coding agents. Every code change goes
+through the same automated tests on macOS, Linux, and Windows, and is
+[measured against the version before it](docs/BENCHMARKS.md#performance-check-on-pull-requests)
+for speed, memory, and the tokens an agent spends.
 
 ## License
 
