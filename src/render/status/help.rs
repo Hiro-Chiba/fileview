@@ -381,6 +381,14 @@ fn build_wide_help() -> Vec<Line<'static>> {
             help_desc(" Prev"),
         ]),
         Line::from(""),
+        help_section("AI"),
+        Line::from(vec![
+            help_key(" Alt+A "),
+            help_desc(" Follow the AI's edits on/off   "),
+            help_key(" Alt+L "),
+            help_desc(" Activity log"),
+        ]),
+        Line::from(""),
         help_section("Other"),
         Line::from(vec![
             help_key(" . "),
@@ -437,4 +445,16 @@ pub fn render_help_popup(frame: &mut Frame, state: &AppState) {
     );
 
     frame.render_widget(paragraph, overlay_area);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_layouts_explain_how_to_follow_the_ai() {
+        for lines in [build_narrow_help(), build_wide_help()] {
+            assert!(lines.iter().any(|line| line.to_string().contains("Alt+A")));
+        }
+    }
 }
