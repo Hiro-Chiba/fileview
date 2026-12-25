@@ -86,7 +86,7 @@ fn file_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path from root (optional, defaults to root)"
+                        "description": "Relative path. Default: root"
                     }
                 }
             }),
@@ -100,11 +100,11 @@ fn file_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path from root (optional, defaults to root)"
+                        "description": "Relative path. Default: root"
                     },
                     "depth": {
                         "type": "integer",
-                        "description": "Maximum depth to traverse (optional, defaults to unlimited)"
+                        "description": "Maximum depth. Default: unlimited"
                     }
                 }
             }),
@@ -112,13 +112,21 @@ fn file_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "read_file",
-            description: "Read content of a file",
+            description: "Read content of a file, or a range of its lines",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "First line, from 1"
+                    },
+                    "max_lines": {
+                        "type": "integer",
+                        "description": "Line count"
                     }
                 },
                 "required": ["path"]
@@ -134,7 +142,7 @@ fn file_tools() -> Vec<ToolDefinition> {
                     "paths": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "List of relative paths to read"
+                        "description": "Relative file paths"
                     }
                 },
                 "required": ["paths"]
@@ -149,15 +157,15 @@ fn file_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     },
                     "content": {
                         "type": "string",
-                        "description": "Content to write to the file"
+                        "description": "Content to write"
                     },
                     "create_dirs": {
                         "type": "boolean",
-                        "description": "Create parent directories if they don't exist. Default: false"
+                        "description": "Create parent directories. Default: false"
                     }
                 },
                 "required": ["path", "content"]
@@ -166,13 +174,13 @@ fn file_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "delete_file",
-            description: "Delete a file or directory (moves to trash by default for safety)",
+            description: "Delete a file or directory",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file or directory"
+                        "description": "Relative path"
                     },
                     "recursive": {
                         "type": "boolean",
@@ -180,7 +188,7 @@ fn file_tools() -> Vec<ToolDefinition> {
                     },
                     "use_trash": {
                         "type": "boolean",
-                        "description": "Move to trash instead of permanent deletion. Default: true"
+                        "description": "Move to trash instead of deleting for good. Default: true"
                     }
                 },
                 "required": ["path"]
@@ -189,17 +197,17 @@ fn file_tools() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "search_code",
-            description: "Search for code patterns in the repository using grep/ripgrep",
+            description: "Search file contents with a regular expression",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "pattern": {
                         "type": "string",
-                        "description": "The search pattern (regex supported)"
+                        "description": "Regular expression"
                     },
                     "path": {
                         "type": "string",
-                        "description": "Optional relative path to limit search scope"
+                        "description": "Relative path to search in"
                     }
                 },
                 "required": ["pattern"]
@@ -228,11 +236,11 @@ fn git_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     },
                     "staged": {
                         "type": "boolean",
-                        "description": "If true, show staged changes (--cached). Default: false"
+                        "description": "Show staged changes. Default: false"
                     }
                 },
                 "required": ["path"]
@@ -247,11 +255,11 @@ fn git_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "limit": {
                         "type": "integer",
-                        "description": "Maximum number of commits to return. Default: 10"
+                        "description": "Maximum commits. Default: 10"
                     },
                     "path": {
                         "type": "string",
-                        "description": "Optional path to filter commits"
+                        "description": "Path to filter commits by"
                     }
                 }
             }),
@@ -266,7 +274,7 @@ fn git_tools() -> Vec<ToolDefinition> {
                     "paths": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "List of paths to stage. Empty or omit to stage all changes."
+                        "description": "Paths to stage. Default: all changes"
                     }
                 }
             }),
@@ -300,7 +308,7 @@ fn analysis_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     }
                 },
                 "required": ["path"]
@@ -315,15 +323,15 @@ fn analysis_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     },
                     "line": {
                         "type": "integer",
-                        "description": "Line number to get definition at (optional)"
+                        "description": "Line number to get definition at"
                     },
                     "column": {
                         "type": "integer",
-                        "description": "Column number (optional, requires line)"
+                        "description": "Column number, requires line"
                     }
                 },
                 "required": ["path"]
@@ -338,11 +346,11 @@ fn analysis_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     },
                     "symbol": {
                         "type": "string",
-                        "description": "Symbol name to find references for"
+                        "description": "Symbol name"
                     }
                 },
                 "required": ["path", "symbol"]
@@ -357,7 +365,7 @@ fn analysis_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     }
                 },
                 "required": ["path"]
@@ -377,7 +385,7 @@ fn dependency_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path (file or directory)"
+                        "description": "Relative path"
                     },
                     "depth": {
                         "type": "integer",
@@ -396,7 +404,7 @@ fn dependency_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     }
                 },
                 "required": ["path"]
@@ -411,7 +419,7 @@ fn dependency_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to scan (optional, defaults to root)"
+                        "description": "Relative path. Default: root"
                     }
                 }
             }),
@@ -459,7 +467,7 @@ fn context_tools() -> Vec<ToolDefinition> {
                     "paths": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "List of relative paths to estimate"
+                        "description": "Relative file paths"
                     }
                 },
                 "required": ["paths"]
@@ -474,11 +482,11 @@ fn context_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Relative path to the file"
+                        "description": "Relative file path"
                     },
                     "max_tokens": {
                         "type": "integer",
-                        "description": "Maximum tokens after compression (optional)"
+                        "description": "Maximum tokens after compression"
                     }
                 },
                 "required": ["path"]
@@ -498,7 +506,11 @@ fn project_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "command": {
                         "type": "string",
-                        "description": "Custom build command (optional, auto-detects by default)"
+                        "description": "Custom build command. Default: detected"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit. Default: 600, maximum: 3600"
                     }
                 }
             }),
@@ -512,11 +524,15 @@ fn project_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Specific test file or directory (optional)"
+                        "description": "Specific test file or directory"
                     },
                     "filter": {
                         "type": "string",
-                        "description": "Test name filter pattern (optional)"
+                        "description": "Test name filter pattern"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit. Default: 600, maximum: 3600"
                     }
                 }
             }),
@@ -530,11 +546,15 @@ fn project_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Specific path to lint (optional)"
+                        "description": "Specific path to lint. Ignored for Rust, where clippy checks the whole project"
                     },
                     "fix": {
                         "type": "boolean",
                         "description": "Attempt to auto-fix issues. Default: false"
+                    },
+                    "timeout_secs": {
+                        "type": "integer",
+                        "description": "Time limit. Default: 600, maximum: 3600"
                     }
                 }
             }),
@@ -548,7 +568,7 @@ fn project_tools() -> Vec<ToolDefinition> {
                 "properties": {
                     "path": {
                         "type": "string",
-                        "description": "Path to analyze (optional, defaults to root)"
+                        "description": "Path to analyze. Default: root"
                     }
                 }
             }),

@@ -22,6 +22,7 @@ pub fn run_server(root: &Path) -> anyhow::Result<()> {
     // side was unreachable.
     let emitter = ActivityEmitter::new();
     let mut workspace = None;
+    super::handlers::process::stop_command_on_exit();
 
     for line in reader.lines() {
         let line = match line {
@@ -208,6 +209,7 @@ pub fn extract_primary_paths(params: &ToolCallParams, root: &Path) -> Vec<PathBu
 
 fn dispatch_tool_call(root: &Path, params: &ToolCallParams) -> ToolCallResult {
     let args = &params.arguments;
+    let timeout_secs = args.get("timeout_secs").and_then(|v| v.as_u64());
 
     match params.name.as_str() {
         // File operations
@@ -225,8 +227,9 @@ fn dispatch_tool_call(root: &Path, params: &ToolCallParams) -> ToolCallResult {
         }
         "read_file" => {
             let path = args.get("path").and_then(|v| v.as_str());
+            let number = |name: &str| args.get(name).and_then(|v| v.as_u64()).map(|n| n as usize);
             match path {
-                Some(p) => file::read_file(root, p),
+                Some(p) => file::read_file(root, p, number("start_line"), number("max_lines")),
                 None => missing_param("path"),
             }
         }
@@ -419,17 +422,17 @@ fn dispatch_tool_call(root: &Path, params: &ToolCallParams) -> ToolCallResult {
         // Project operations
         "run_build" => {
             let command = args.get("command").and_then(|v| v.as_str());
-            project::run_build(root, command)
+            project::run_build(root, command, timeout_secs)
         }
         "run_test" => {
             let path = args.get("path").and_then(|v| v.as_str());
             let filter = args.get("filter").and_then(|v| v.as_str());
-            project::run_test(root, path, filter)
+            project::run_test(root, path, filter, timeout_secs)
         }
         "run_lint" => {
             let path = args.get("path").and_then(|v| v.as_str());
             let fix = args.get("fix").and_then(|v| v.as_bool()).unwrap_or(false);
-            project::run_lint(root, path, fix)
+            project::run_lint(root, path, fix, timeout_secs)
         }
         "get_project_stats" => {
             let path = args.get("path").and_then(|v| v.as_str());

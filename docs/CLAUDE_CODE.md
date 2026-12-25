@@ -110,6 +110,14 @@ plus `limit_reached` and `changed_results` flags for the whole search. The same 
 
 **Project**: `run_build`, `run_test`, `run_lint`, `get_project_stats`
 
+- `read_file` returns the whole file. Pass `start_line` and `max_lines` to read a
+  part of a large one.
+- `run_build`, `run_test`, and `run_lint` stop after 600 seconds, or after
+  `timeout_secs` (up to 3600), together with everything they started. Output over
+  300 lines keeps its first and last lines.
+- `search_code` and `get_references` shorten a matching line over 2,000 bytes, as
+  in minified files, to the part around the match, and say how to get all of it.
+
 ## Live AI Activity Reflection (v2.5.0+)
 
 When an AI agent calls `fv --mcp-server` in one process and you are running
