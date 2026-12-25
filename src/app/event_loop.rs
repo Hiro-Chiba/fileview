@@ -621,7 +621,11 @@ pub fn run_app(
         } else {
             60
         };
-        if event::poll(Duration::from_millis(poll_ms))? {
+        // Crossterm rounds the remaining time down to whole milliseconds, so a
+        // timeout of exactly 60 ms waits for 59 and then spins for the last one,
+        // which made up nearly all CPU use while idle.
+        let poll_timeout = Duration::from_millis(poll_ms) + Duration::from_micros(100);
+        if event::poll(poll_timeout)? {
             needs_redraw = true;
             match event::read()? {
                 Event::Key(key) => {

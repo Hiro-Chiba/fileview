@@ -78,3 +78,46 @@ Startup time, filesystem state, terminal behavior, operating-system caches, and
 enabled integrations can all change these numbers. The table is intended to show
 the trade-off FileView targets, not to declare one file manager best for every
 user.
+
+## Performance Check on Pull Requests
+
+Every pull request that changes code is built next to its base and measured by
+[`scripts/perf_compare.py`](../scripts/perf_compare.py). Both builds run on the
+same runner in alternating order, so the result shows what the pull request
+changed and not how fast that runner is. No other product is part of this check.
+
+| Metric | `Perf-accept` name | How it is measured | ⚠️ above | ❌ above |
+| --- | --- | --- | ---: | ---: |
+| Startup, small folder | `start_small` | Start until a filename is on the terminal, median of 30 | 10% and 0.5 ms | 25% and 1.5 ms |
+| Startup, 10,000 files | `start_large` | Same | 5% and 1 ms | 15% and 3 ms |
+| Key response, 10,000 files | `key` | `j` until the terminal receives output, median of 175 | 10% and 0.2 ms | 30% and 0.6 ms |
+| Peak memory, small folder | `peak_small` | `VmHWM` after startup, median of 7 | 3% and 0.25 MiB | 10% and 0.8 MiB |
+| Peak memory, 10,000 files | `peak_large` | `VmHWM` after 25 keys at most, median of 7 | 3% and 0.5 MiB | 10% and 1.5 MiB |
+| CPU while idle | `idle` | CPU time per second over 5 seconds without input, median of 2 | 50% and 0.5 ms | 100% and 1.5 ms |
+| Binary size | `size` | Release executable | 1% and 0.05 MiB | 5% and 0.3 MiB |
+| AI tokens, tool list | `tool_tokens` | What an agent reads when the MCP server connects | 2% and 20 | 10% and 150 |
+| AI tokens, fixed calls | `reply_tokens` | Replies to a fixed list of tool calls on a generated project | 2% and 50 | 10% and 300 |
+
+A change has to exceed both limits of a column. ✅ means no real change or
+better. ⚠️ does not block. ❌ fails the check. Tokens are counted with the
+tokenizer that `fv --tokens` uses, and no AI is called.
+
+The limits sit above the noise. On 2026-12-25 a 3.2.2 build was compared with
+itself 24 times on 12 GitHub runners and got ✅ every time. The largest
+difference was 4% for startup in the small folder, 2.6% with 10,000 files, 6.5%
+for a key, 1.3% for peak memory, and 12% for idle CPU. Size and tokens were
+identical.
+
+When an increase is intended, add a line with the reason to the pull request
+description and re-run the job. The ❌ then becomes ⚠️ and the reason is shown
+in the report:
+
+```text
+Perf-accept: size: Adds the PDF renderer
+```
+
+Run the same comparison locally on Linux with two release builds:
+
+```bash
+python3 scripts/perf_compare.py --base path/to/old/fv --head target/release/fv
+```
