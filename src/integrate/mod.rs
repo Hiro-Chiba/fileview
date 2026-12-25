@@ -4,6 +4,7 @@ pub mod ai_ignore;
 pub mod benchmark;
 pub mod budget;
 pub mod callback;
+pub mod claude_hooks;
 pub mod claude_init;
 pub mod context;
 pub mod context_pack;
@@ -20,6 +21,7 @@ pub use ai_ignore::{synthesize as synthesize_ai_ignore, AiIgnoreAgent, Synthesis
 pub use benchmark::run_ai_benchmark;
 pub use budget::{humanize_tokens, BudgetModel, BudgetResult, BudgetSeverity, BudgetWorker};
 pub use callback::{Callback, CallbackResult};
+pub use claude_hooks::claude_hooks;
 pub use claude_init::claude_init;
 pub use context::{build_project_context, output_context};
 pub use context_pack::{

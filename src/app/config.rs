@@ -24,6 +24,8 @@ pub enum PluginAction {
 pub enum InitAction {
     /// Initialize Claude config with fileview MCP entry
     Claude,
+    /// Add or remove the Claude Code hook that feeds the live view
+    ClaudeHooks,
     /// Generate `.{claude,cursor,aider}ignore` files
     AiIgnore,
 }
@@ -86,6 +88,8 @@ pub struct Config {
     pub init_path: Option<PathBuf>,
     /// Force overwrite for init command
     pub init_force: bool,
+    /// Remove what `init claude-hooks` added
+    pub init_remove: bool,
     /// Agents to target for `init aiignore` (defaults to all when empty)
     pub init_ai_agents: Vec<AiIgnoreAgent>,
     /// Whether `init aiignore` should write files (default: dry-run)
@@ -145,6 +149,7 @@ impl Config {
         let mut init_action: Option<InitAction> = None;
         let mut init_path: Option<PathBuf> = None;
         let mut init_force = false;
+        let mut init_remove = false;
         let mut init_ai_agents: Vec<AiIgnoreAgent> = Vec::new();
         let mut init_ai_write = false;
         let mut follow_ai = false;
@@ -357,7 +362,9 @@ impl Config {
                 }
                 "init" => {
                     let sub = args.next().ok_or_else(|| {
-                        anyhow::anyhow!("init requires a target (e.g. claude, aiignore)")
+                        anyhow::anyhow!(
+                            "init requires a target (e.g. claude, claude-hooks, aiignore)"
+                        )
                     })?;
                     match sub.as_str() {
                         "claude" => {
@@ -379,6 +386,21 @@ impl Config {
                                         anyhow::bail!("unknown init option: {}", token);
                                     }
                                     _ => break,
+                                }
+                            }
+                        }
+                        "claude-hooks" => {
+                            init_action = Some(InitAction::ClaudeHooks);
+                            while let Some(next) = args.next() {
+                                match next.as_str() {
+                                    "--path" => {
+                                        let value = args.next().ok_or_else(|| {
+                                            anyhow::anyhow!("--path requires a value")
+                                        })?;
+                                        init_path = Some(PathBuf::from(value));
+                                    }
+                                    "--remove" => init_remove = true,
+                                    other => anyhow::bail!("unknown init option: {}", other),
                                 }
                             }
                         }
@@ -553,6 +575,7 @@ impl Config {
             init_action,
             init_path,
             init_force,
+            init_remove,
             init_ai_agents,
             init_ai_write,
             follow_ai,
@@ -684,6 +707,9 @@ CLAUDE CODE INTEGRATION:
     benchmark ai        Run AI benchmark scenarios (context-pack/review-pack/related/all)
     init claude [--path FILE] [--force]
                         Initialize Claude config with fileview MCP entry
+    init claude-hooks [--path FILE] [--remove]
+                        Let Claude Code report its reads and edits to open
+                        fileview windows (see --follow-ai), or stop doing so
     init aiignore [--write] [--agents A1,A2] [--force]
                         Generate .claudeignore / .cursorignore / .aiderignore.
                         Default: dry-run, all three agents. --write applies to disk.

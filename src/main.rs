@@ -15,9 +15,9 @@ use fileview::app::{
     print_replay_outcome, run_app, run_replay_app, Config, InitAction, PluginAction,
 };
 use fileview::integrate::{
-    claude_init, collect_related_candidates, collect_related_paths, exit_code, output_context,
-    output_context_pack_with_options, output_paths, output_tree, plugin_init, plugin_test,
-    run_ai_benchmark, synthesize_ai_ignore, AiIgnoreAgent,
+    claude_hooks, claude_init, collect_related_candidates, collect_related_paths, exit_code,
+    output_context, output_context_pack_with_options, output_paths, output_tree, plugin_init,
+    plugin_test, run_ai_benchmark, synthesize_ai_ignore, AiIgnoreAgent,
 };
 use fileview::render::create_image_picker;
 
@@ -31,6 +31,12 @@ fn main() -> ExitCode {
                 ExitCode::from(exit_code::ERROR as u8)
             }
         };
+    }
+    // Both words are required, so `fv hook` still opens a folder of that name.
+    if args.len() == 2 && args[0] == "hook" && args[1] == "claude" {
+        // A failed report must not show up as an error in the agent's session.
+        let _ = fileview::ai_activity::hook::run("claude");
+        return ExitCode::SUCCESS;
     }
     // Parse config first to return INVALID exit code for argument errors
     let config = match Config::from_args() {
@@ -300,7 +306,31 @@ fn run_init_action(config: &Config, action: InitAction) -> ExitCode {
                 }
             }
         }
+        InitAction::ClaudeHooks => run_init_claude_hooks(config),
         InitAction::AiIgnore => run_init_aiignore(config),
+    }
+}
+
+fn run_init_claude_hooks(config: &Config) -> ExitCode {
+    let remove = config.init_remove;
+    match claude_hooks(config.init_path.as_deref(), remove) {
+        Ok((path, changed)) => {
+            let what = match (remove, changed) {
+                (false, true) => "Claude Code now reports its reads and edits to fileview",
+                (false, false) => "Claude Code already reports to fileview",
+                (true, true) => "Claude Code no longer reports to fileview",
+                (true, false) => "No fileview hook found",
+            };
+            println!("{what}: {}", path.display());
+            if !remove && changed {
+                println!("Restart Claude Code, then open the project with: fv --follow-ai");
+            }
+            ExitCode::from(exit_code::SUCCESS as u8)
+        }
+        Err(e) => {
+            eprintln!("Failed to update Claude Code settings: {e:#}");
+            ExitCode::from(exit_code::ERROR as u8)
+        }
     }
 }
 

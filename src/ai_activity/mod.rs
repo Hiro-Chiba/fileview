@@ -1,7 +1,8 @@
 //! AI activity reflection.
 //!
-//! Bridges `fv --mcp-server` (called by an AI agent such as Claude Code) and
-//! the interactive `fv` TUI so that the TUI can surface live AI activity.
+//! Bridges an AI agent such as Claude Code and the interactive `fv` TUI so that
+//! the TUI can surface live AI activity. Events come from `fv --mcp-server` for
+//! its own tools and from `fv hook` for the agent's built-in file tools.
 //!
 //! ## Architecture overview
 //!
@@ -16,6 +17,7 @@
 
 pub mod emitter;
 pub mod event;
+pub mod hook;
 pub mod replay;
 pub mod session;
 pub mod watcher;

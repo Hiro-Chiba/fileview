@@ -47,12 +47,9 @@ impl ActivityEmitter {
         let Some(registry) = &self.registry else {
             return;
         };
-        let event = ActivityEvent::now(
-            self.source.clone(),
-            tool.to_string(),
-            path.map(Path::to_path_buf),
-        );
+        // The TUI compares this path with its canonical root.
         let target_abs = path.map(absolutize);
+        let event = ActivityEvent::now(self.source.clone(), tool, target_abs.clone());
         for session in registry.list_alive() {
             if !session_matches(&session, target_abs.as_deref()) {
                 continue;
