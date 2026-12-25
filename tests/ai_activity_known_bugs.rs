@@ -41,9 +41,10 @@ fn bug_popup_scrolls_to_keep_selection_visible() {
     let mut state = AppState::new(PathBuf::from("/tmp"));
     state.mode = ViewMode::AiActivityLog;
     for i in 0..50 {
-        state
-            .ai_activity
-            .record(ActivityEvent::now("test", format!("tool_{:03}", i), None));
+        state.ai_activity.record(
+            ActivityEvent::now("test", format!("tool_{:03}", i), None),
+            Instant::now(),
+        );
     }
     // Cursor well past the popup's max visible rows.
     state.ai_activity.log_selected = 40;
@@ -124,9 +125,9 @@ fn bug_activity_log_file_permissions_are_owner_only() {
 #[test]
 fn bug_popup_cursor_follows_intended_event_across_inserts() {
     let mut state = AiActivityState::default();
-    state.record(ActivityEvent::now("test", "a", None));
-    state.record(ActivityEvent::now("test", "b", None));
-    state.record(ActivityEvent::now("test", "c", None));
+    state.record(ActivityEvent::now("test", "a", None), Instant::now());
+    state.record(ActivityEvent::now("test", "b", None), Instant::now());
+    state.record(ActivityEvent::now("test", "c", None), Instant::now());
     state.log_selected = 2;
 
     let initial = state
@@ -136,7 +137,7 @@ fn bug_popup_cursor_follows_intended_event_across_inserts() {
     assert_eq!(initial, "a", "sanity: cursor should start on 'a'");
 
     // A new AI event arrives while the user is viewing the popup.
-    state.record(ActivityEvent::now("test", "d", None));
+    state.record(ActivityEvent::now("test", "d", None), Instant::now());
 
     let after_shift = state
         .selected_event()

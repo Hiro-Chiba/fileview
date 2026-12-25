@@ -188,6 +188,14 @@ fn build_narrow_help() -> Vec<Line<'static>> {
             help_desc(" Prev"),
         ]),
         Line::from(""),
+        help_section("AI"),
+        Line::from(vec![
+            help_key(" Alt+A "),
+            help_desc(" Follow on/off   "),
+            help_key(" Alt+L "),
+            help_desc(" Activity log"),
+        ]),
+        Line::from(""),
         help_section("Other"),
         Line::from(vec![
             help_key(" . "),

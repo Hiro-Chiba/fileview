@@ -9,11 +9,11 @@ use crate::app::PreviewState;
 use crate::core::{AppState, FocusTarget, TabManager, ViewMode};
 use crate::handler::action::get_filename_str;
 use crate::render::{
-    render_ai_history_popup, render_archive_preview, render_bulk_rename_dialog,
-    render_custom_preview, render_diff_preview, render_directory_info, render_fuzzy_finder,
-    render_help_popup, render_hex_preview, render_image_preview, render_input_popup,
-    render_pdf_preview, render_status_bar, render_tab_bar, render_text_preview, render_tree,
-    render_video_preview, FontSize, FuzzyMatch, LayoutEngine, Picker,
+    render_activity_line, render_ai_history_popup, render_archive_preview,
+    render_bulk_rename_dialog, render_custom_preview, render_diff_preview, render_directory_info,
+    render_fuzzy_finder, render_help_popup, render_hex_preview, render_image_preview,
+    render_input_popup, render_pdf_preview, render_status_bar, render_tab_bar, render_text_preview,
+    render_tree, render_video_preview, FontSize, FuzzyMatch, LayoutEngine, Picker,
 };
 use crate::tree::VisibleEntry;
 
@@ -41,6 +41,7 @@ pub fn render_frame(frame: &mut Frame, mut ctx: RenderContext) {
 
     if is_fullscreen_preview {
         render_fullscreen_preview(frame, &mut ctx, size, font_size);
+        render_activity_line(frame, ctx.state, size);
     } else {
         render_normal_mode(frame, &mut ctx, size, font_size);
     }
@@ -52,7 +53,7 @@ fn render_fullscreen_preview(
     size: Rect,
     font_size: FontSize,
 ) {
-    let filename = get_filename_str(ctx.focused_path);
+    let filename = get_filename_str(ctx.preview.outdated_path().or(ctx.focused_path));
     let title = if filename.is_empty() {
         " Preview (press o or q to close) ".to_string()
     } else {
@@ -139,6 +140,7 @@ fn render_normal_mode(frame: &mut Frame, ctx: &mut RenderContext, size: Rect, fo
 
     // Render tree (viewport adjustment is done in event loop)
     render_tree(frame, ctx.state, &ctx.entries, tree_chunks[0]);
+    render_activity_line(frame, ctx.state, tree_chunks[0]);
 
     render_status_bar(frame, ctx.state, ctx.focused_path, tree_chunks[1]);
 
@@ -173,7 +175,7 @@ fn render_side_preview(
     area: Rect,
     font_size: FontSize,
 ) {
-    let title = get_filename_str(ctx.focused_path);
+    let title = get_filename_str(ctx.preview.outdated_path().or(ctx.focused_path));
     let preview_focused = ctx.state.focus_target == FocusTarget::Preview;
 
     if let Some(ref di) = ctx.preview.dir_info {

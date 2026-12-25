@@ -11,7 +11,7 @@ use crate::app::preview_worker::{
 use crate::app::video::{extract_thumbnail, is_video_file};
 use crate::app::ImageLoader;
 use crate::core::{AppState, ViewMode};
-use crate::git::FileStatus;
+use crate::git::{DiffLine, FileStatus};
 use crate::handler::key::KeyAction;
 use crate::render::preview::window::TextAnchor;
 use crate::render::{
@@ -61,6 +61,22 @@ pub struct PreviewState {
     /// Serial number of the latest preview request
     pending_serial: u64,
     pending_text_position: Option<TextPagePosition>,
+    /// The file on screen, which `refresh` asked to read again.
+    refreshing: Option<PathBuf>,
+    /// The next file replaces the one on screen only once it has been read.
+    switching: bool,
+    /// The content comes from this file, or an old version of it, and stays on
+    /// screen until the requested one is there.
+    outdated: Option<PathBuf>,
+    /// First line that differs from the version shown before.
+    changed_line: Option<usize>,
+}
+
+/// The first line at which the new version differs.
+fn first_change<T: PartialEq>(old: &[T], new: &[T], counts: impl Fn(&T) -> bool) -> Option<usize> {
+    new.iter()
+        .enumerate()
+        .position(|(i, line)| counts(line) && old.get(i) != Some(line))
 }
 
 impl PreviewState {
@@ -71,6 +87,8 @@ impl PreviewState {
     pub fn clear_all(&mut self) {
         self.pending_serial = self.preview_worker.cancel();
         self.pending_text_position = None;
+        self.outdated = None;
+        self.changed_line = None;
         self.is_loading = false;
         self.image_loader.cancel();
         self.loading_image_path = None;
@@ -97,6 +115,51 @@ impl PreviewState {
         self.clear_all();
     }
 
+    /// Read the file again after a watched change, without a blank screen in
+    /// between: the old content stays until the new one is there.
+    pub fn refresh(&mut self) {
+        let kept = self.text.is_some()
+            || self.diff.is_some()
+            || self.dir_info.is_some()
+            || self.archive.is_some();
+        if !kept {
+            self.invalidate();
+            return;
+        }
+        self.preview_cache.clear();
+        // Content that is still waiting to be replaced keeps its own path.
+        self.switching |= self.outdated.is_some();
+        let requested = self.last_path.take().or(self.refreshing.take());
+        self.refreshing = self.outdated.take().or(requested);
+    }
+
+    /// Like `refresh`, for a view that moves to another file by itself. It would
+    /// blink if the old content went away first.
+    pub fn switch(&mut self) {
+        self.refresh();
+        self.switching = true;
+    }
+
+    /// The file whose content is on screen while another one is being read.
+    pub fn outdated_path(&self) -> Option<&PathBuf> {
+        self.outdated.as_ref()
+    }
+
+    /// Bring the latest change of the file into view, if it is not there yet.
+    pub fn scroll_to_change(&mut self, height: usize) {
+        let Some(line) = self.changed_line.take() else {
+            return;
+        };
+        let scroll = match (&mut self.diff, &mut self.text) {
+            (Some(diff), _) => &mut diff.scroll,
+            (None, Some(text)) => &mut text.scroll,
+            _ => return,
+        };
+        if !(*scroll..*scroll + height).contains(&line) {
+            *scroll = line.saturating_sub(height / 3);
+        }
+    }
+
     /// Update preview for the given path if it has changed
     pub fn update(
         &mut self,
@@ -119,7 +182,33 @@ impl PreviewState {
         if path == self.last_path.as_ref() {
             return;
         }
+        let shown = self.refreshing.take();
+        let switching = std::mem::take(&mut self.switching);
+        if shown.is_none() || (shown.as_ref() != path && !switching) {
+            self.load(path, image_picker, state, custom_previews);
+            return;
+        }
+        let text = self.text.take();
+        let diff = self.diff.take();
+        let dir_info = self.dir_info.take();
+        let archive = self.archive.take();
+        self.load(path, image_picker, state, custom_previews);
+        if self.is_loading {
+            self.text = text;
+            self.diff = diff;
+            self.dir_info = dir_info;
+            self.archive = archive;
+            self.outdated = shown;
+        }
+    }
 
+    fn load(
+        &mut self,
+        path: Option<&PathBuf>,
+        image_picker: &mut Option<Picker>,
+        state: &mut AppState,
+        custom_previews: &HashMap<String, String>,
+    ) {
         self.image_loader.cancel();
         self.loading_image_path = None;
         self.loading_video_thumbnail = None;
@@ -448,6 +537,31 @@ impl PreviewState {
         true
     }
 
+    fn drop_outdated(&mut self) {
+        if self.outdated.take().is_some() {
+            self.text = None;
+            self.diff = None;
+            self.dir_info = None;
+            self.archive = None;
+        }
+    }
+
+    fn apply_diff(&mut self, path: PathBuf, mut diff: DiffPreview) {
+        let same_file = self.outdated.as_ref() == Some(&path);
+        if let Some(old) = self.diff.as_ref().filter(|_| same_file) {
+            let (old_lines, lines) = (&old.diff.lines, &diff.diff.lines);
+            // Headers hold line numbers and change along with any other line.
+            self.changed_line = first_change(old_lines, lines, |line| {
+                matches!(line, DiffLine::Added(_) | DiffLine::Removed(_))
+            });
+            diff.scroll = old.scroll.min(lines.len().saturating_sub(1));
+        }
+        self.drop_outdated();
+        self.preview_cache
+            .insert(path, CachedPreview::Diff(diff.clone()));
+        self.diff = Some(diff);
+    }
+
     fn apply_text_preview(
         &mut self,
         path: PathBuf,
@@ -455,7 +569,15 @@ impl PreviewState {
         refinement: bool,
         state: &mut AppState,
     ) {
-        if let Some(position) = self.pending_text_position.take() {
+        if let Some(shown) = &self.outdated {
+            let same_file = *shown == path;
+            let first_page = |old: &&TextPreview| same_file && old.first_line == 1;
+            if let Some(old) = self.text.as_ref().filter(first_page) {
+                self.changed_line = first_change(&old.lines, &text.lines, |_| true);
+                text.scroll = old.scroll.min(text.lines.len().saturating_sub(1));
+            }
+            self.drop_outdated();
+        } else if let Some(position) = self.pending_text_position.take() {
             text.scroll = match position {
                 TextPagePosition::Offset(offset) => offset,
                 TextPagePosition::Line(line) => line.saturating_sub(text.first_line) as usize,
@@ -534,22 +656,21 @@ impl PreviewState {
                                     state,
                                 );
                             }
-                            PreviewPayload::Diff(dp) => {
-                                self.preview_cache
-                                    .insert(response.path, CachedPreview::Diff(dp.clone()));
-                                self.diff = Some(dp);
-                            }
+                            PreviewPayload::Diff(dp) => self.apply_diff(response.path, dp),
                             PreviewPayload::Directory(di) => {
+                                self.drop_outdated();
                                 self.preview_cache
                                     .insert(response.path, CachedPreview::Directory(di.clone()));
                                 self.dir_info = Some(di);
                             }
                             PreviewPayload::Archive(ap) => {
+                                self.drop_outdated();
                                 self.preview_cache
                                     .insert(response.path, CachedPreview::Archive(ap.clone()));
                                 self.archive = Some(ap);
                             }
                             PreviewPayload::VideoMeta(metadata) => {
+                                self.drop_outdated();
                                 let path = self.last_path.clone().unwrap();
                                 let mut video_preview = VideoPreview::new(&path, metadata);
 
@@ -581,12 +702,14 @@ impl PreviewState {
                                 None,
                             );
                         } else if msg.starts_with("Video preview requires") {
+                            self.drop_outdated();
                             state.set_message(msg);
                             if let Some(ref path) = self.last_path.clone() {
                                 self.load_hex_fallback(path, state);
                             }
                             changed = true;
                         } else {
+                            self.drop_outdated();
                             state.set_message(msg);
                             // For video meta errors, fall back to hex
                             if let Some(ref path) = self.last_path.clone() {
@@ -824,6 +947,116 @@ mod tests {
         assert!(!preview.is_loading);
         assert!(!preview.has_content());
     }
+
+    #[test]
+    fn a_refresh_keeps_the_content_and_the_position_until_the_new_version_is_there() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("notes.txt");
+        let lines: Vec<String> = (1..=200).map(|i| format!("line {i}")).collect();
+        fs::write(&path, lines.join("\n")).unwrap();
+        let mut preview = PreviewState::new();
+        let mut state = AppState::new(temp.path().to_path_buf());
+        preview.update(Some(&path), &mut None, &mut state);
+        wait_for_text(&mut preview, &mut state);
+        preview.text.as_mut().unwrap().scroll = 90;
+
+        let mut changed = lines.clone();
+        changed.insert(150, "new line".to_string());
+        fs::write(&path, changed.join("\n")).unwrap();
+        preview.refresh();
+        preview.update(Some(&path), &mut None, &mut state);
+        assert!(preview.is_loading);
+        assert_eq!(preview.text.as_ref().unwrap().lines, lines);
+        wait_for_text(&mut preview, &mut state);
+
+        let text = preview.text.as_ref().unwrap();
+        assert_eq!(text.lines, changed);
+        assert_eq!(text.scroll, 90);
+        // Only following the AI moves to the change, and only when needed.
+        preview.scroll_to_change(30);
+        assert_eq!(preview.text.as_ref().unwrap().scroll, 140);
+        preview.scroll_to_change(30);
+        assert_eq!(preview.text.as_ref().unwrap().scroll, 140);
+    }
+
+    #[test]
+    fn a_refresh_with_another_focused_file_shows_only_that_file() {
+        let temp = tempdir().unwrap();
+        let first = temp.path().join("first.txt");
+        let second = temp.path().join("second.txt");
+        fs::write(&first, "first").unwrap();
+        fs::write(&second, "second").unwrap();
+        let mut preview = PreviewState::new();
+        let mut state = AppState::new(temp.path().to_path_buf());
+        preview.update(Some(&first), &mut None, &mut state);
+        wait_for_text(&mut preview, &mut state);
+
+        preview.refresh();
+        preview.update(Some(&second), &mut None, &mut state);
+
+        assert!(preview.text.is_none());
+        wait_for_text(&mut preview, &mut state);
+        assert_eq!(preview.text.as_ref().unwrap().lines, ["second"]);
+    }
+
+    #[test]
+    fn a_switch_shows_the_old_file_until_the_new_one_is_there() {
+        let temp = tempdir().unwrap();
+        let first = temp.path().join("first.txt");
+        let second = temp.path().join("second.txt");
+        fs::write(&first, "a\n".repeat(50)).unwrap();
+        fs::write(&second, "second").unwrap();
+        let mut preview = PreviewState::new();
+        let mut state = AppState::new(temp.path().to_path_buf());
+        preview.update(Some(&first), &mut None, &mut state);
+        wait_for_text(&mut preview, &mut state);
+        preview.text.as_mut().unwrap().scroll = 20;
+
+        preview.switch();
+        preview.update(Some(&second), &mut None, &mut state);
+        assert_eq!(preview.outdated_path(), Some(&first));
+        assert_eq!(preview.text.as_ref().unwrap().lines.len(), 50);
+        // A watched change meanwhile must not make it the second file's text.
+        preview.refresh();
+        preview.update(Some(&second), &mut None, &mut state);
+        assert_eq!(preview.text.as_ref().unwrap().lines.len(), 50);
+        wait_for_text(&mut preview, &mut state);
+
+        assert_eq!(preview.outdated_path(), None);
+        let text = preview.text.as_ref().unwrap();
+        assert_eq!(
+            (text.lines.as_slice(), text.scroll),
+            (&["second".to_string()][..], 0)
+        );
+    }
+
+    #[test]
+    fn the_first_change_in_a_diff_is_not_its_header() {
+        let old = [
+            DiffLine::HunkHeader("@@ -1,2 +1,3 @@".into()),
+            DiffLine::Added("a".into()),
+            DiffLine::Context("b".into()),
+        ];
+        let new = [
+            DiffLine::HunkHeader("@@ -1,2 +1,4 @@".into()),
+            DiffLine::Added("a".into()),
+            DiffLine::Context("b".into()),
+            DiffLine::Added("c".into()),
+        ];
+        let mut preview = PreviewState::new();
+        let with_lines = |lines: &[DiffLine]| {
+            DiffPreview::new(crate::git::FileDiff {
+                lines: lines.to_vec(),
+                ..Default::default()
+            })
+        };
+        preview.apply_diff("f".into(), with_lines(&old));
+        assert_eq!(preview.changed_line, None);
+        preview.outdated = Some("f".into());
+        preview.apply_diff("f".into(), with_lines(&new));
+        assert_eq!(preview.changed_line, Some(3));
+    }
+
     fn wait_for_text(preview: &mut PreviewState, state: &mut AppState) {
         let start = std::time::Instant::now();
         while preview.is_loading {

@@ -80,19 +80,6 @@ fn budget_segment_spans(state: &AppState, density: UiDensity) -> Vec<Span<'stati
     vec![Span::styled(text, Style::default().fg(color))]
 }
 
-/// Compose the status-bar message, giving AI activity precedence when a
-/// recent event is available. Returns an owned `String` because we may need
-/// to concatenate with the regular `state.message`.
-pub fn effective_status_message(state: &AppState, fallback: &str) -> String {
-    let indicator = crate::render::ai_activity::status_indicator(state);
-    match (indicator, state.message.as_deref()) {
-        (Some(ind), Some(msg)) => format!("{} · {}", ind, msg),
-        (Some(ind), None) => ind,
-        (None, Some(msg)) => msg.to_string(),
-        (None, None) => fallback.to_string(),
-    }
-}
-
 pub fn render_status_bar(
     frame: &mut Frame,
     state: &AppState,
@@ -326,16 +313,16 @@ fn render_ultra_compact_status(frame: &mut Frame, state: &AppState, area: Rect) 
         spans.push(Span::styled("?", Style::default().fg(t.info)));
     }
 
-    let message = effective_status_message(state, "");
+    let message = state.message.as_deref().unwrap_or("");
     if !message.is_empty() {
         let used_width: usize = spans.iter().map(|s| s.width()).sum();
         let available = inner_width.saturating_sub(used_width + 1);
         if available > 3 {
             spans.push(Span::raw(" "));
             let truncated = if message.len() > available {
-                format!("{}…", utf8_prefix(&message, available.saturating_sub(1)))
+                format!("{}…", utf8_prefix(message, available.saturating_sub(1)))
             } else {
-                message.clone()
+                message.to_string()
             };
             spans.push(Span::raw(truncated));
         }
@@ -359,8 +346,7 @@ fn render_compact_status(
     // Build compact content: "? | 1.2KB | main | Sel:3"
     let mut spans = Vec::new();
 
-    let message_owned = effective_status_message(state, "?");
-    let message = message_owned.as_str();
+    let message = state.message.as_deref().unwrap_or("?");
     spans.push(Span::raw(format!(" {}", message)));
 
     if let Some(size) = focused_path.and_then(|p| get_file_size_only(p.as_path())) {
@@ -435,8 +421,7 @@ fn render_narrow_status(
         ));
     }
 
-    let message_owned = effective_status_message(state, "? help");
-    let message = message_owned.as_str();
+    let message = state.message.as_deref().unwrap_or("? help");
     left_spans.push(Span::raw(format!(" {}", message)));
 
     let left_content = Line::from(left_spans);
@@ -537,8 +522,7 @@ fn render_full_status(
         .unwrap_or_default();
 
     let t = theme();
-    let message_owned = effective_status_message(state, "? for help");
-    let message = message_owned.as_str();
+    let message = state.message.as_deref().unwrap_or("? for help");
     let left_content = Line::from(vec![
         Span::styled(mode_indicator, Style::default().fg(t.selection)),
         Span::styled(watch_indicator, Style::default().fg(t.info)),

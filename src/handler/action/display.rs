@@ -288,12 +288,14 @@ pub fn handle(
             }
         }
         KeyAction::ToggleAiFollow => {
-            let enabled = state.ai_activity.toggle_follow();
-            state.set_message(if enabled {
-                "AI follow: on (fv moves to AI's last file)"
+            let on = !state.ai_activity.follow.is_on();
+            state.ai_activity.follow.set(on);
+            if on {
+                state.preview_visible = true;
+                state.set_message("Following the AI: the view moves to the files it edits");
             } else {
-                "AI follow: off"
-            });
+                state.set_message("Not following the AI");
+            }
         }
         KeyAction::OpenAiActivityLog => {
             if state.ai_activity.recent_events.is_empty() {

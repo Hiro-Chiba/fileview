@@ -21,7 +21,7 @@ pub struct DiffHunk {
     pub lines: Vec<DiffLine>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct FileDiff {
     pub path: PathBuf,
     pub hunks: Vec<DiffHunk>,

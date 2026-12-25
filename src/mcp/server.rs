@@ -134,13 +134,24 @@ fn handle_tools_call(
     // Resolve the primary path argument(s) relative to `root` so the emitter can
     // correctly match them against interactive session roots. Batch tools
     // (`read_files`, `estimate_tokens`) get one event per path.
-    let primary_paths = extract_primary_paths(&call_params, root);
-    if primary_paths.is_empty() {
-        emitter.emit(&call_params.name, None);
-    } else {
+    // They are made canonical now, because a deleted file no longer can be.
+    let primary_paths: Vec<PathBuf> = extract_primary_paths(&call_params, root)
+        .into_iter()
+        .map(|path| path.canonicalize().unwrap_or(path))
+        .collect();
+    let report = || {
+        if primary_paths.is_empty() {
+            emitter.emit(&call_params.name, None);
+        }
         for p in &primary_paths {
             emitter.emit(&call_params.name, Some(p));
         }
+    };
+    // The live view marks and counts changed files, so a change is reported
+    // only once it was made.
+    let changes_file = matches!(call_params.name.as_str(), "write_file" | "delete_file");
+    if !changes_file {
+        report();
     }
 
     let result = if call_params.name == "search_workspace" {
@@ -148,6 +159,9 @@ fn handle_tools_call(
     } else {
         dispatch_tool_call(root, &call_params)
     };
+    if changes_file && result.is_error != Some(true) {
+        report();
+    }
     match serde_json::to_value(result) {
         Ok(v) => JsonRpcResponse::success(id, v),
         Err(e) => JsonRpcResponse::error(id, error_codes::INTERNAL_ERROR, e.to_string()),
@@ -471,6 +485,38 @@ mod tests {
     fn send(line: &str) -> Option<JsonRpcResponse> {
         let root = tempfile::tempdir().unwrap();
         handle_request(root.path(), line, &ActivityEmitter::new(), &mut None)
+    }
+
+    #[test]
+    fn a_change_is_reported_only_when_it_was_made() {
+        use crate::ai_activity::{read_session_events, SessionRegistry};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        let sessions = temp.path().join("sessions");
+        let registry = SessionRegistry::at(sessions.clone()).unwrap();
+        let session = registry.register_current(&root).unwrap();
+        let emitter =
+            ActivityEmitter::with_registry(SessionRegistry::at(sessions).unwrap(), "test");
+        let call = |tool: &str, args: serde_json::Value| {
+            let params = json!({"name": tool, "arguments": args});
+            handle_tools_call(&root, None, params, &emitter, &mut None);
+        };
+
+        call(
+            "write_file",
+            json!({"path": "missing/a.txt", "content": ""}),
+        );
+        call("write_file", json!({"path": "a.txt", "content": ""}));
+        call("delete_file", json!({"path": "a.txt", "use_trash": false}));
+        call("delete_file", json!({"path": "a.txt", "use_trash": false}));
+
+        let tools: Vec<String> = read_session_events(&session.activity_log)
+            .unwrap()
+            .into_iter()
+            .map(|event| event.tool)
+            .collect();
+        assert_eq!(tools, ["write_file", "delete_file"]);
     }
 
     #[test]
