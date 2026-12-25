@@ -12,7 +12,8 @@ The goal is a practical balance, not the lowest benchmark number at any cost.
 
 ## Results
 
-These results are a local snapshot, not a universal ranking. "Ready" is the time
+These results are a local snapshot from August 2026, not a universal ranking, and
+newer versions may differ. "Ready" is the time
 from process start until a fixture filename was rendered in the terminal.
 
 | Product | 1 file ready | RSS | 10,000 files ready | RSS | Executable |
@@ -97,6 +98,10 @@ changed and not how fast that runner is. No other product is part of this check.
 | Binary size | `size` | Release executable | 1% and 0.05 MiB | 5% and 0.3 MiB |
 | AI tokens, tool list | `tool_tokens` | What an agent reads when the MCP server connects | 2% and 20 | 10% and 150 |
 | AI tokens, fixed calls | `reply_tokens` | Replies to a fixed list of tool calls on a generated project | 2% and 50 | 10% and 300 |
+
+For orientation, 3.2.2 needed 4.6 ms and 18 ms to start, 1.8 ms for a key, and
+7.6 MiB and 14.8 MiB of memory on such a runner. Runners differ by about 20%, so
+compare numbers from the same run only.
 
 A change has to exceed both limits of a column. ✅ means no real change or
 better. ⚠️ does not block. ❌ fails the check. Tokens are counted with the
