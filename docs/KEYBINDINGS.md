@@ -77,14 +77,25 @@ Press `Ctrl+P` to open the built-in fuzzy finder:
 
 - Type to filter files by name. Workspace search also accepts `ext:rs`,
   `type:file`, `type:dir`, and `git:changed` filters.
-- Workspace search runs in the background and respects local ignore files.
+- Workspace search runs in the background and respects local ignore files,
+  including `.gitignore` and `.ignore`.
   Stdin selection searches only the supplied paths.
-- The same search is available from the CLI with `fv search 'ext:rs' .`.
+- Start a query with `text:` to search literal, case-sensitive file contents, for
+  example `text:TODO`. Enter opens the matching line and column. `text:` cannot be
+  combined with the filename filters, and does not apply to stdin selection.
+- Only `text:` needs [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on
+  your `PATH`.
+- Selecting a workspace result clears the tree filter so the target can be focused
+  correctly.
+- The same queries work from the terminal, with JSON output for scripts:
+
+  ```sh
+  fv search main
+  fv search 'ext:rs git:changed' . --json
+  fv search 'text:TODO' . --json
+  ```
+
   See the [search and preview design](WORKSPACE_ENGINE.md) for current limits.
-- Start a query with `text:` to search literal, case-sensitive file contents
-  using ripgrep (`rg`), for example `text:TODO`. Enter opens the matching line.
-  This applies to workspace browsing, not stdin selection. Selecting a workspace
-  result clears the tree filter so the target can be focused correctly.
 - Filename results are sorted by match score; content results follow scan order.
 - Hidden files follow the current visibility setting
 

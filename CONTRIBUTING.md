@@ -287,6 +287,9 @@ Rules when adding or changing features:
    - Update `print_help()` in `src/app/config.rs`.
    - Update the help popup in `src/render/status/help.rs`.
 
+3. **When a clip in the README no longer matches the app**, record it again as
+   described in [`demo/README.md`](demo/README.md).
+
 ---
 
 ## Questions?
