@@ -290,8 +290,12 @@ pub fn get_diagnostics(root: &Path, path: &str) -> ToolCallResult {
 
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(600);
 
+const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
+
 fn is_installed(program: &str, version_args: &[&str]) -> bool {
-    Command::new(program).args(version_args).output().is_ok()
+    let mut command = Command::new(program);
+    command.args(version_args);
+    process::run(&mut command, VERSION_TIMEOUT, Keep::head(0), Keep::head(0)).is_ok()
 }
 
 pub fn extract_symbols(content: &str, ext: &str) -> Vec<CodeSymbol> {

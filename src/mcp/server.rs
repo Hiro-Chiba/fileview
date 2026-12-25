@@ -22,6 +22,7 @@ pub fn run_server(root: &Path) -> anyhow::Result<()> {
     // side was unreachable.
     let emitter = ActivityEmitter::new();
     let mut workspace = None;
+    super::handlers::process::stop_command_on_exit();
 
     for line in reader.lines() {
         let line = match line {
