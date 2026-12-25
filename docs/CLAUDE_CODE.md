@@ -121,9 +121,9 @@ plus `limit_reached` and `changed_results` flags for the whole search. The same 
 
 ## Live AI Activity Reflection (v2.5.0+)
 
-While an AI agent works, the interactive `fv` shows in real time which file it
-reads or edits. There is a status-bar indicator, and an optional follow-mode
-that auto-focuses the tree on the file the AI just touched.
+While an AI agent works, the interactive `fv` shows which file it reads or edits.
+With follow-mode on, the view also moves to the edited files by itself, so you
+can watch without touching a key.
 
 The activity reaches fileview in two ways. Use either or both:
 
@@ -177,17 +177,15 @@ Claude Code makes through shell commands are not reported.
    fv --follow-ai .
    ```
 
-   Without `--follow-ai`, the TUI still shows the AI's activity in the status
-   bar but does not auto-move focus.
+   Without `--follow-ai`, the TUI still shows the AI's activity but does not
+   move.
 
 4. When Claude Code runs a tool call via the MCP server (for example while
-   reading `src/auth.rs`), the interactive fileview shows:
+   writing `src/auth.rs`), the bottom border of the tree shows:
 
    ```
-   [AI*] mcp: read_file src/auth.rs
+   mcp edited src/auth.rs · 1 changed · follow on
    ```
-
-   With follow-mode on, it also reveals and focuses that path in the tree.
 
    The label comes from the `FILEVIEW_AI_SOURCE` environment variable of the
    MCP server process, up to the first `-`. Without it the source is
@@ -198,12 +196,30 @@ Claude Code makes through shell commands are not reported.
 
 | Key | Action |
 |-----|--------|
-| `Alt+A` | Toggle follow-mode (auto-focus on the AI's most recent file) |
+| `Alt+A` (`Option+A` on macOS) | Turn follow-mode on or off. fileview remembers the choice |
 | `Alt+L` | Open the live activity log popup (`j`/`k` to navigate, `Enter` to jump, `Esc`/`q` to close) |
 
-Follow-mode is suppressed automatically while you are in any input mode
-(search, filter, rename, bulk rename, fuzzy finder, confirmation), so it
-will not interrupt a keystroke you meant for another control.
+### What you see
+
+- **One line** on the bottom border of the tree: what the AI did last, how many
+  files it changed, and whether the view follows. It changes at most once per
+  second.
+- **A mark** (`●`) behind every file the AI edited since fileview started, and
+  behind closed folders that contain one. It is dimmed once you have moved to the
+  file yourself.
+- **The change itself**, with follow-mode on: the preview opens next to the tree
+  and shows the diff of the edited file, scrolled to the latest change.
+
+Follow-mode is made to be watched for a long time:
+
+- Only edits move the view. Reads only show up in the line.
+- The view stays on a file for at least 4 seconds and then goes straight to the
+  latest edit, however many files were edited in between.
+- After you press a key or click, the view stays where it is for 10 seconds. The
+  line then says `follow paused`. The next edit after that moves the view again.
+- It never moves while you type a search or a name, or while a popup or a filter
+  is open.
+- The old content stays on screen until the new one is ready, so nothing blinks.
 
 ### How the two processes talk
 
@@ -225,7 +241,7 @@ share state through a file-based protocol in your user cache directory:
 
 ### Troubleshooting
 
-- **Nothing shows up in the status bar.** Confirm the interactive `fv` is
+- **No activity shows up.** Confirm the interactive `fv` is
   rooted at the same directory you passed to `fv --mcp-server`, or one of
   its ancestors. Events with a path are scoped to sessions whose root
   contains it, while events without a path reach every session.

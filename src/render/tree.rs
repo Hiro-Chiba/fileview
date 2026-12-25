@@ -6,6 +6,7 @@ use ratatui::{
     Frame,
 };
 
+use super::ai_activity::change_mark;
 use super::layout::LayoutEngine;
 use super::theme::theme;
 use crate::core::{AppState, FocusTarget, UiDensity};
@@ -193,7 +194,14 @@ fn render_entry(
         entry.name.clone()
     };
 
-    let line = match density {
+    // A closed folder stands for the files in it.
+    let change = if entry.is_dir && !entry.is_expanded() {
+        state.ai_activity.change_below(&entry.path)
+    } else {
+        state.ai_activity.change(&entry.path)
+    };
+
+    let mut line = match density {
         UiDensity::Ultra => {
             let entry_text = if icon.is_empty() {
                 format!("{}{}", indent_str, display_name)
@@ -237,6 +245,7 @@ fn render_entry(
         }
     };
 
+    line.spans.extend(change.map(change_mark));
     ListItem::new(line)
 }
 

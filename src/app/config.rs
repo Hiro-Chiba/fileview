@@ -94,7 +94,7 @@ pub struct Config {
     pub init_ai_agents: Vec<AiIgnoreAgent>,
     /// Whether `init aiignore` should write files (default: dry-run)
     pub init_ai_write: bool,
-    /// Start with AI activity follow-mode enabled (auto-focus on AI's last file)
+    /// Start with the view following the files an AI agent edits
     pub follow_ai: bool,
     /// Default model for the context budget bar, sourced from
     /// `[budget].default_model` in config.toml. None means use built-in default.
@@ -705,6 +705,8 @@ CLAUDE CODE INTEGRATION:
     --select-related F  Output related file paths for file F
     --explain-selection Include score/reasons for --select-related output
     benchmark ai        Run AI benchmark scenarios (context-pack/review-pack/related/all)
+    --follow-ai         Move the view to the files an AI agent edits. Alt+A turns
+                        this on and off, and fileview remembers the choice
     init claude [--path FILE] [--force]
                         Initialize Claude config with fileview MCP entry
     init claude-hooks [--path FILE] [--remove]

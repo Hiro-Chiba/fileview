@@ -11,7 +11,7 @@ pub mod terminal;
 pub mod theme;
 pub mod tree;
 
-pub use ai_activity::{render_ai_activity_popup, status_indicator as ai_activity_status_indicator};
+pub use ai_activity::{change_mark, render_activity_line, render_ai_activity_popup};
 pub use bulk_rename::render_bulk_rename_dialog;
 pub use fuzzy::{
     collect_paths, fuzzy_match, fuzzy_match_incremental, render_fuzzy_finder, FuzzyMatch,

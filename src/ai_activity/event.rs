@@ -1,7 +1,16 @@
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+/// What a tool call did, as far as the live view is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    Read,
+    Edited,
+    Deleted,
+    Other,
+}
 
 /// A single AI activity event, emitted by `fv --mcp-server` and consumed by
 /// the interactive `fv` process that registered an interest.
@@ -41,6 +50,16 @@ impl ActivityEvent {
         self
     }
 
+    /// Told from the tool names of `fv --mcp-server` and of Claude Code.
+    pub fn kind(&self) -> ActivityKind {
+        match self.tool.as_str() {
+            "read_file" | "read_files" | "Read" => ActivityKind::Read,
+            "write_file" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ActivityKind::Edited,
+            "delete_file" => ActivityKind::Deleted,
+            _ => ActivityKind::Other,
+        }
+    }
+
     /// File name only of `path`, or a placeholder if the event has no path.
     pub fn short_path(&self, root: Option<&Path>) -> String {
         let Some(p) = &self.path else {
@@ -59,13 +78,12 @@ impl ActivityEvent {
             .unwrap_or_else(|| p.display().to_string())
     }
 
-    /// Whether this event happened within the last `window_ms` milliseconds.
-    pub fn is_recent(&self, window_ms: u64) -> bool {
+    /// Time since the event.
+    pub fn age(&self) -> Duration {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        now.saturating_sub(self.ts) <= window_ms
+            .unwrap_or_default();
+        now.saturating_sub(Duration::from_millis(self.ts))
     }
 
     /// Short display label for the source, e.g. `"claude"` from `"claude-pid-1234"`.
@@ -105,11 +123,5 @@ mod tests {
     fn short_source_strips_pid_suffix() {
         let e = ActivityEvent::now("claude-pid-1234", "x", None);
         assert_eq!(e.short_source(), "claude");
-    }
-
-    #[test]
-    fn is_recent_within_window() {
-        let e = ActivityEvent::now("x", "read_file", None);
-        assert!(e.is_recent(60_000));
     }
 }

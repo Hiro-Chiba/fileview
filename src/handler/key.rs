@@ -173,6 +173,15 @@ pub fn handle_key_event(state: &AppState, key: KeyEvent) -> KeyAction {
     }
 }
 
+/// macOS terminals send Option+A as "å" unless they are set to use Option as Alt.
+fn is_alt_a(key: KeyEvent) -> bool {
+    match key.code {
+        KeyCode::Char('a' | 'A') => key.modifiers == KeyModifiers::ALT,
+        KeyCode::Char('å') => true,
+        _ => false,
+    }
+}
+
 fn handle_browse_mode(state: &AppState, key: KeyEvent) -> KeyAction {
     match key.code {
         KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -180,9 +189,7 @@ fn handle_browse_mode(state: &AppState, key: KeyEvent) -> KeyAction {
         }
         // AI activity: toggle follow-mode (Alt+A) and open activity log (Alt+L).
         // These guarded arms must come before the plain 'l'/'L' and 'a'/'A' handlers.
-        KeyCode::Char('a') | KeyCode::Char('A') if key.modifiers == KeyModifiers::ALT => {
-            KeyAction::ToggleAiFollow
-        }
+        _ if is_alt_a(key) => KeyAction::ToggleAiFollow,
         KeyCode::Char('l') | KeyCode::Char('L') if key.modifiers == KeyModifiers::ALT => {
             KeyAction::OpenAiActivityLog
         }
@@ -481,6 +488,7 @@ fn handle_preview_mode(key: KeyEvent) -> KeyAction {
         KeyCode::Char('G') => KeyAction::PreviewToBottom,
         KeyCode::Char('[') => KeyAction::PdfPrevPage,
         KeyCode::Char(']') => KeyAction::PdfNextPage,
+        _ if is_alt_a(key) => KeyAction::ToggleAiFollow,
         _ => KeyAction::None,
     }
 }
@@ -715,6 +723,27 @@ mod tests {
 
     fn key_event_with_modifiers(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent::new(code, modifiers)
+    }
+
+    #[test]
+    fn alt_a_toggles_following_in_the_tree_and_the_full_preview() {
+        let mut state = AppState::new(PathBuf::from("/"));
+        for mode in [ViewMode::Browse, ViewMode::Preview { scroll: 0 }] {
+            state.mode = mode;
+            for (key, modifiers) in [
+                ('a', KeyModifiers::ALT),
+                ('A', KeyModifiers::ALT),
+                ('å', KeyModifiers::NONE),
+            ] {
+                let event = KeyEvent::new(KeyCode::Char(key), modifiers);
+                let action = handle_key_event(&state, event);
+                assert!(matches!(action, KeyAction::ToggleAiFollow));
+            }
+        }
+        let plain = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+        state.mode = ViewMode::Browse;
+        let action = handle_key_event(&state, plain);
+        assert!(matches!(action, KeyAction::StartNewFile));
     }
 
     #[test]

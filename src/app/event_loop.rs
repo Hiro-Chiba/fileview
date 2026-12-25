@@ -6,11 +6,11 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, MouseEventKind};
 use ratatui::prelude::*;
 
 use crate::action::file as file_ops;
-use crate::ai_activity::{ActivityWatcher, SessionInfo, SessionRegistry};
+use crate::ai_activity::{follow, ActivityWatcher, SessionInfo, SessionRegistry};
 use crate::app::{Config, PreviewState};
 use crate::core::{AppState, FocusTarget, TabManager, ViewMode};
 use crate::handler::{
@@ -56,6 +56,45 @@ fn flush_path_buffer(
         }
     }
     Ok(())
+}
+
+/// Whether the event is the person using fileview, as opposed to the terminal
+/// reporting a pointer that passes by or a new size.
+fn is_use(event: &Event) -> bool {
+    match event {
+        Event::Key(_) | Event::Paste(_) => true,
+        Event::Mouse(mouse) => mouse.kind != MouseEventKind::Moved,
+        _ => false,
+    }
+}
+
+fn focus_is_on(navigator: &mut TreeNavigator, state: &AppState, path: &Path) -> bool {
+    navigator.ensure_cache();
+    navigator
+        .visible_entries()
+        .get(state.focus_index)
+        .is_some_and(|entry| entry.path == path)
+}
+
+/// Keep the focus on `path`, and its row on the same line of the screen, after
+/// files above it were added or removed.
+fn keep_focus(navigator: &mut TreeNavigator, state: &mut AppState, path: &Path) {
+    navigator.ensure_cache();
+    let filter = state.filter_pattern.as_deref();
+    let position = navigator
+        .visible_entries()
+        .iter()
+        .filter(|entry| {
+            entry.is_dir
+                || filter.is_none_or(|pattern| {
+                    crate::handler::action::matches_filter(&entry.name, pattern)
+                })
+        })
+        .position(|entry| entry.path == path);
+    if let Some(index) = position {
+        state.viewport_top = (state.viewport_top + index).saturating_sub(state.focus_index);
+        state.focus_index = index;
+    }
 }
 
 /// Copy dropped files into the target directory.
@@ -252,10 +291,11 @@ pub fn run_app(
     let ai_watcher = ai_session
         .as_ref()
         .and_then(|s| ActivityWatcher::start(s.activity_log.clone()).ok());
-    state.ai_activity.follow_mode = config.follow_ai && ai_watcher.is_some();
-    if config.follow_ai {
+    if config.follow_ai || follow::saved() {
         if ai_watcher.is_some() {
-            state.set_message("AI follow mode on (Alt+A to toggle)");
+            state.ai_activity.follow.set(true);
+            state.preview_visible = true;
+            state.set_message("Following the AI (Alt+A to stop)");
         } else {
             state.set_message("AI follow requested but activity registry unavailable");
         }
@@ -290,6 +330,8 @@ pub fn run_app(
     let mut needs_redraw = true; // first frame always renders
     let mut snapshots: Vec<EntrySnapshot> = Vec::new();
     let mut focused_path: Option<PathBuf> = None;
+    // The person pressed a key or clicked since the last frame.
+    let mut used = false;
 
     loop {
         // The index and matcher run off the UI thread. A changed root drops the
@@ -476,6 +518,11 @@ pub fn run_app(
             }
 
             focused_path = snapshots.get(state.focus_index).map(|e| e.path.clone());
+            if std::mem::take(&mut used) {
+                if let Some(path) = &focused_path {
+                    state.ai_activity.mark_seen(path);
+                }
+            }
 
             // Update preview if needed (side panel or fullscreen mode)
             let needs_preview =
@@ -528,7 +575,10 @@ pub fn run_app(
         if let Some(ref watcher) = file_watcher {
             if watcher.poll() {
                 reload_tree(&mut navigator, &mut state)?;
-                preview.invalidate();
+                if let Some(path) = &focused_path {
+                    keep_focus(&mut navigator, &mut state, path);
+                }
+                preview.refresh();
                 crate::render::invalidate_file_info_cache();
                 last_git_poll = Instant::now();
                 needs_redraw = true;
@@ -536,27 +586,31 @@ pub fn run_app(
         }
 
         if let Some(watcher) = ai_watcher.as_ref() {
-            let events = watcher.drain();
-            if !events.is_empty() {
-                for event in events {
-                    state.ai_activity.record(event);
-                }
-                // Apply follow-mode auto-navigation only when it is safe
-                // (browse or preview; never during text input / fuzzy / etc.)
-                let safe_to_follow = state.ai_activity.follow_mode
-                    && matches!(state.mode, ViewMode::Browse | ViewMode::Preview { .. });
-                if safe_to_follow {
-                    if let Some(target) = state
-                        .ai_activity
-                        .last_event
-                        .as_ref()
-                        .and_then(|e| e.path.clone())
+            let now = Instant::now();
+            for event in watcher.drain() {
+                state.ai_activity.record(event, now);
+            }
+            // Never move the view under a text input, a popup, or a filter.
+            let may_move = matches!(state.mode, ViewMode::Browse | ViewMode::Preview { .. })
+                && state.filter_pattern.is_none();
+            if may_move {
+                if let Some(target) = state.ai_activity.follow.next(now) {
+                    // The tree and the Git status may be older than the edit.
+                    reload_tree(&mut navigator, &mut state)?;
+                    last_git_poll = now;
+                    if target.starts_with(&state.root)
+                        && reveal_path_in_tree(&mut navigator, &mut state, &target).is_ok()
+                        && focus_is_on(&mut navigator, &state, &target)
                     {
-                        if target.starts_with(&state.root) && target.exists() {
-                            let _ = reveal_path_in_tree(&mut navigator, &mut state, &target);
-                        }
+                        state.ai_activity.follow.moved(target, now);
+                        preview.switch();
+                    } else {
+                        state.ai_activity.follow.skip();
                     }
+                    needs_redraw = true;
                 }
+            }
+            if state.ai_activity.refresh_line(now) {
                 needs_redraw = true;
             }
         }
@@ -601,6 +655,10 @@ pub fn run_app(
         }
 
         if preview.poll_preview_result(image_picker, &mut state) {
+            if state.ai_activity.follow.is_active(Instant::now()) {
+                let height = crossterm::terminal::size().map_or(24, |(_, rows)| rows);
+                preview.scroll_to_change(usize::from(height.saturating_sub(2)));
+            }
             needs_redraw = true;
         }
 
@@ -627,7 +685,13 @@ pub fn run_app(
         let poll_timeout = Duration::from_millis(poll_ms) + Duration::from_micros(100);
         if event::poll(poll_timeout)? {
             needs_redraw = true;
-            match event::read()? {
+            let event = event::read()?;
+            let follows = state.ai_activity.follow.is_on();
+            if is_use(&event) {
+                state.ai_activity.follow.pause(Instant::now());
+                used = true;
+            }
+            match event {
                 Event::Key(key) => {
                     // A slow key means the buffered characters were typed, so
                     // apply them before this key, which may then start a search.
@@ -849,7 +913,12 @@ pub fn run_app(
                         &mut preview.custom,
                         image_picker,
                     )? {
-                        ActionResult::Continue => {}
+                        ActionResult::Continue => {
+                            let on = state.ai_activity.follow.is_on();
+                            if on != follows && follow::save(on).is_err() {
+                                state.set_message("Could not save the choice for next time");
+                            }
+                        }
                         ActionResult::Quit(code) => {
                             if let Some(ref mut pm) = plugin_manager {
                                 let _ = pm.fire_event(PluginEvent::BeforeQuit, None);
@@ -1174,5 +1243,32 @@ mod tests {
         assert_eq!(state.viewport_top, 2);
         assert_eq!(state.filter_pattern.as_deref(), Some("*.rs"));
         assert_eq!(state.selected_paths.len(), 1);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_focused_file_on_its_line_of_the_screen() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        for i in 10..60 {
+            std::fs::write(root.join(format!("f{i}")), "").unwrap();
+        }
+        let mut navigator = TreeNavigator::new(&root, false).unwrap();
+        let mut state = AppState::new(root.clone());
+        let focused = root.join("f40");
+        reveal_path_in_tree(&mut navigator, &mut state, &focused).unwrap();
+        state.viewport_top = state.focus_index - 5;
+
+        std::fs::write(root.join("a1"), "").unwrap();
+        std::fs::write(root.join("a2"), "").unwrap();
+        reload_tree(&mut navigator, &mut state).unwrap();
+        assert!(!focus_is_on(&mut navigator, &state, &focused));
+        keep_focus(&mut navigator, &mut state, &focused);
+
+        assert!(focus_is_on(&mut navigator, &state, &focused));
+        assert_eq!(state.focus_index - state.viewport_top, 5);
+        state.filter_pattern = Some("f4*".to_string());
+        keep_focus(&mut navigator, &mut state, &focused);
+        // The root folder comes first, and folders are never filtered out.
+        assert_eq!(state.focus_index, 1);
     }
 }
