@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 
-use super::{WorkspaceIndex, WorkspaceMatch};
+use super::{WorkspaceIndex, WorkspaceMatch, WorkspaceResults};
 
 const MAX_PENDING_EVENTS: usize = 1024;
 const MAX_CHANGED_PATHS: usize = 4096;
@@ -40,6 +40,8 @@ pub struct SearchResponse {
     pub query: String,
     /// Ranked matches, limited to the requested count.
     pub matches: Vec<WorkspaceMatch>,
+    /// True if an unreadable file or folder may have hidden a match.
+    pub incomplete: bool,
     /// Freshness at the time the query ran.
     pub status: WorkspaceStatus,
     /// Query error, such as an invalid filter.
@@ -203,7 +205,7 @@ impl WorkspaceEngine {
         query: &str,
         show_hidden: bool,
         limit: usize,
-    ) -> anyhow::Result<Vec<WorkspaceMatch>> {
+    ) -> anyhow::Result<WorkspaceResults> {
         let status = self.status();
         anyhow::ensure!(status.ready, "Workspace index is still loading");
         if let Some(error) = status.error {
@@ -217,7 +219,7 @@ impl WorkspaceEngine {
         let index = index
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("Workspace index unavailable"))?;
-        index.search(query, show_hidden, limit.min(SEARCH_LIMIT), &|| false)
+        index.search_results(query, show_hidden, limit.min(SEARCH_LIMIT), &|| false)
     }
 }
 
@@ -250,25 +252,26 @@ fn search_worker(shared: Arc<Shared>) {
                             || shared.generation.load(Ordering::Acquire) != request.id
                     };
                     let result = match index.as_ref() {
-                        Some(index) => index.search(
+                        Some(index) => index.search_results(
                             &request.query,
                             request.show_hidden,
                             request.limit,
                             &cancelled,
                         ),
-                        None => Ok(Vec::new()),
+                        None => Ok(WorkspaceResults::default()),
                     };
                     if !cancelled() {
-                        let (matches, error) = match result {
-                            Ok(matches) => (matches, None),
-                            Err(error) => (Vec::new(), Some(error.to_string())),
+                        let (results, error) = match result {
+                            Ok(results) => (results, None),
+                            Err(error) => (WorkspaceResults::default(), Some(error.to_string())),
                         };
                         let mut mailbox = lock(&shared.mailbox);
                         if shared.generation.load(Ordering::Acquire) == request.id {
                             mailbox.response = Some(SearchResponse {
                                 request_id: request.id,
                                 query: request.query,
-                                matches,
+                                matches: results.matches,
+                                incomplete: results.incomplete,
                                 status: status.clone(),
                                 error,
                             });
@@ -630,14 +633,14 @@ mod tests {
         fs::write(temp.path().join("new.rs"), "new").unwrap();
         let engine = WorkspaceEngine::with_cache(temp.path(), Some(cache.clone())).unwrap();
         engine.wait_ready(Duration::from_secs(10)).unwrap();
-        let results = engine.search("ext:rs", false, 10).unwrap();
+        let results = engine.search("ext:rs", false, 10).unwrap().matches;
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].display, "new.rs");
         drop(engine);
         fs::write(&cache, "broken").unwrap();
         let engine = WorkspaceEngine::with_cache(temp.path(), Some(cache)).unwrap();
         engine.wait_ready(Duration::from_secs(10)).unwrap();
-        assert_eq!(engine.search("ext:rs", false, 10).unwrap().len(), 1);
+        assert_eq!(engine.search("ext:rs", false, 10).unwrap().matches.len(), 1);
     }
 
     #[test]

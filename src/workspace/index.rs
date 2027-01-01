@@ -44,11 +44,21 @@ pub struct WorkspaceMatch {
     pub modified_unix_secs: Option<u64>,
 }
 
+/// Matches of one search.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceResults {
+    pub matches: Vec<WorkspaceMatch>,
+    /// True if an unreadable file or folder may have hidden a match.
+    pub incomplete: bool,
+}
+
 /// Cached paths rooted at one canonical directory.
 #[derive(Debug)]
 pub struct WorkspaceIndex {
     pub(crate) root: PathBuf,
     pub(crate) entries: BTreeMap<PathBuf, Entry>,
+    /// Paths that the last scan of their subtree could not read.
+    unreadable: BTreeSet<PathBuf>,
     pub(crate) revision: u64,
     git: Option<GitStatus>,
 }
@@ -59,14 +69,22 @@ pub(crate) struct WorkspaceDelta {
     root: PathBuf,
     revision: u64,
     replace: bool,
-    fresh: BTreeMap<PathBuf, Entry>,
+    fresh: Scan,
+    scopes: Vec<PathBuf>,
     removed: Vec<PathBuf>,
+}
+
+/// Result of a walk. Paths that vanish during the walk are in neither field.
+#[derive(Debug, Default)]
+struct Scan {
+    entries: BTreeMap<PathBuf, Entry>,
+    unreadable: BTreeSet<PathBuf>,
 }
 
 impl WorkspaceDelta {
     /// Whether indexed paths or ignore policy may require refreshing Git predicates.
     pub(crate) fn has_indexed_paths(&self) -> bool {
-        self.replace || !self.removed.is_empty() || !self.fresh.is_empty()
+        self.replace || !self.removed.is_empty() || !self.fresh.entries.is_empty()
     }
 }
 
@@ -80,6 +98,7 @@ impl WorkspaceIndex {
         Ok(Self {
             root,
             entries: BTreeMap::new(),
+            unreadable: BTreeSet::new(),
             revision: 0,
             git: None,
         })
@@ -103,8 +122,9 @@ impl WorkspaceIndex {
 
     /// Replace metadata atomically after a complete scan succeeds.
     pub fn rebuild(&mut self, cancelled: &dyn Fn() -> bool) -> Result<()> {
-        let entries = self.scan(&[], cancelled)?;
-        self.entries = entries;
+        let scan = self.scan(&[], cancelled)?;
+        self.entries = scan.entries;
+        self.unreadable = scan.unreadable;
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
@@ -151,7 +171,8 @@ impl WorkspaceIndex {
                 root: self.root.clone(),
                 revision: self.revision,
                 replace: false,
-                fresh: BTreeMap::new(),
+                fresh: Scan::default(),
+                scopes: Vec::new(),
                 removed: Vec::new(),
             });
         }
@@ -172,15 +193,13 @@ impl WorkspaceIndex {
                 let valid_directory = if let Some(valid) = directories.get(&parent) {
                     *valid
                 } else {
-                    let valid = if self.entries.get(&parent).is_some_and(|entry| entry.is_dir) {
-                        match self.root.join(&parent).symlink_metadata() {
-                            Ok(metadata) => metadata.is_dir(),
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                            Err(error) => return Err(error.into()),
-                        }
-                    } else {
-                        false
-                    };
+                    let valid = self.entries.get(&parent).is_some_and(|entry| entry.is_dir)
+                        && !self.unreadable.contains(&parent)
+                        && self
+                            .root
+                            .join(&parent)
+                            .symlink_metadata()
+                            .is_ok_and(|metadata| metadata.is_dir());
                     directories.insert(parent.clone(), valid);
                     valid
                 };
@@ -205,7 +224,7 @@ impl WorkspaceIndex {
                     .map(|(path, _)| path.clone())
             })
             .collect();
-        if self.entries.len() - removed.len() + fresh.len() > MAX_ENTRIES {
+        if self.entries.len() - removed.len() + fresh.entries.len() > MAX_ENTRIES {
             bail!("workspace exceeds {MAX_ENTRIES} entries");
         }
         Ok(WorkspaceDelta {
@@ -213,6 +232,7 @@ impl WorkspaceIndex {
             revision: self.revision,
             replace: false,
             fresh,
+            scopes: relative,
             removed,
         })
     }
@@ -223,6 +243,7 @@ impl WorkspaceIndex {
             revision: self.revision,
             replace: true,
             fresh: self.scan(&[], cancelled)?,
+            scopes: Vec::new(),
             removed: Vec::new(),
         })
     }
@@ -232,16 +253,21 @@ impl WorkspaceIndex {
         if delta.root != self.root || delta.revision != self.revision {
             bail!("workspace changed while preparing update");
         }
-        if !delta.has_indexed_paths() {
-            return Ok(());
-        }
+        let indexed = delta.has_indexed_paths();
         if delta.replace {
-            self.entries = delta.fresh;
+            self.entries = delta.fresh.entries;
+            self.unreadable = delta.fresh.unreadable;
         } else {
             for path in delta.removed {
                 self.entries.remove(&path);
             }
-            self.entries.extend(delta.fresh);
+            self.entries.extend(delta.fresh.entries);
+            self.unreadable
+                .retain(|path| !delta.scopes.iter().any(|scope| path.starts_with(scope)));
+            self.unreadable.extend(delta.fresh.unreadable);
+        }
+        if !indexed {
+            return Ok(());
         }
         // Indexed touches must refresh active queries even when paths and types
         // are unchanged. Winner metadata is deliberately read at search time.
@@ -249,11 +275,7 @@ impl WorkspaceIndex {
         Ok(())
     }
 
-    fn scan(
-        &self,
-        changed: &[PathBuf],
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<BTreeMap<PathBuf, Entry>> {
+    fn scan(&self, changed: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Result<Scan> {
         let selected: BTreeSet<_> = changed.iter().map(|path| self.root.join(path)).collect();
         let changed: BTreeSet<_> = changed.iter().cloned().collect();
         let mut builder = WalkBuilder::new(&self.root);
@@ -276,9 +298,22 @@ impl WorkspaceIndex {
                             .is_some_and(|path| path.starts_with(entry.path())))
             });
         let mut entries = BTreeMap::new();
+        let mut unreadable = BTreeSet::new();
         for result in builder.build() {
             check_cancelled(cancelled)?;
-            let item = result.context("scan workspace metadata")?;
+            let item = match result {
+                Ok(item) => item,
+                // Without the root there is nothing to search.
+                Err(error) if error.depth() == Some(0) => {
+                    return Err(error).context("scan workspace metadata")
+                }
+                Err(error) => {
+                    if !error.io_error().is_some_and(is_gone) {
+                        unreadable.insert(self.failed_path(&error));
+                    }
+                    continue;
+                }
+            };
             if item.depth() == 0 {
                 continue;
             }
@@ -295,9 +330,7 @@ impl WorkspaceIndex {
                 Entry {
                     display: relative.to_string_lossy().into_owned(),
                     is_dir: item.file_type().is_some_and(|kind| kind.is_dir()),
-                    hidden: relative
-                        .components()
-                        .any(|part| part.as_os_str().to_string_lossy().starts_with('.')),
+                    hidden: is_hidden(relative),
                     extension: relative
                         .extension()
                         .map(|value| value.to_string_lossy().into_owned())
@@ -309,7 +342,21 @@ impl WorkspaceIndex {
             }
         }
         check_cancelled(cancelled)?;
-        Ok(entries)
+        Ok(Scan {
+            entries,
+            unreadable,
+        })
+    }
+
+    /// Relative path of a scan error, or the root if the error names none.
+    fn failed_path(&self, error: &ignore::Error) -> PathBuf {
+        match error {
+            ignore::Error::WithPath { path, .. } => path
+                .strip_prefix(&self.root)
+                .map(Path::to_path_buf)
+                .unwrap_or_default(),
+            _ => PathBuf::new(),
+        }
     }
 
     /// Refresh Git predicates independently of the metadata index.
@@ -330,6 +377,7 @@ impl WorkspaceIndex {
     /// Search cached paths with bounded top-k scoring and winner-only metadata.
     /// Concurrently vanished or type-changed winners are omitted, so a racing
     /// filesystem update can produce fewer than `limit` results until reconciled.
+    /// Unreadable winners are omitted too, see [`Self::search_results`].
     pub fn search(
         &self,
         query: &str,
@@ -337,10 +385,22 @@ impl WorkspaceIndex {
         limit: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<WorkspaceMatch>> {
+        self.search_results(query, show_hidden, limit, cancelled)
+            .map(|results| results.matches)
+    }
+
+    /// Like [`Self::search`], and also says whether unreadable paths were skipped.
+    pub fn search_results(
+        &self,
+        query: &str,
+        show_hidden: bool,
+        limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<WorkspaceResults> {
         let query = WorkspaceQuery::parse(query)?;
         check_cancelled(cancelled)?;
         if limit == 0 {
-            return Ok(Vec::new());
+            return Ok(WorkspaceResults::default());
         }
         let pattern = Pattern::parse(&query.text, CaseMatching::Smart, Normalization::Smart);
         let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
@@ -392,10 +452,14 @@ impl WorkspaceIndex {
             }
         }
         let mut results = Vec::with_capacity(winners.len());
+        let mut incomplete = self
+            .unreadable
+            .iter()
+            .any(|path| show_hidden || !is_hidden(path));
         for (Reverse(score), path) in winners.into_sorted_vec() {
             check_cancelled(cancelled)?;
             let entry = &self.entries[path];
-            let Some(metadata) = self.winner_metadata(path)? else {
+            let Some(metadata) = self.winner_metadata(path, &mut incomplete)? else {
                 continue;
             };
             if !query.matches_kind(metadata.is_dir()) {
@@ -425,10 +489,17 @@ impl WorkspaceIndex {
                     .map(|time| time.as_secs()),
             });
         }
-        Ok(results)
+        Ok(WorkspaceResults {
+            matches: results,
+            incomplete,
+        })
     }
 
-    fn winner_metadata(&self, relative: &Path) -> Result<Option<std::fs::Metadata>> {
+    fn winner_metadata(
+        &self,
+        relative: &Path,
+        incomplete: &mut bool,
+    ) -> Result<Option<std::fs::Metadata>> {
         let mut path = self.root.clone();
         let mut parts = relative.components().peekable();
         // Do not follow a directory that has become a symlink since the scan.
@@ -439,17 +510,11 @@ impl WorkspaceIndex {
             path.push(part);
             let metadata = match path.symlink_metadata() {
                 Ok(metadata) => metadata,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-                {
-                    return Ok(None)
-                }
+                // Windows answers "access denied" for a file while it is being
+                // deleted, so this also happens without any unreadable file.
                 Err(error) => {
-                    return Err(error)
-                        .with_context(|| format!("read workspace metadata for {}", path.display()))
+                    *incomplete |= !is_gone(&error);
+                    return Ok(None);
                 }
             };
             if parts.peek().is_none() {
@@ -472,6 +537,19 @@ pub(crate) fn validate_relative(path: &Path) -> Result<()> {
         bail!("invalid workspace relative path");
     }
     Ok(())
+}
+
+fn is_hidden(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+}
+
+fn is_gone(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
 }
 
 fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<()> {
@@ -860,5 +938,59 @@ mod tests {
                 .is_err());
         }
         assert!(index.reconcile(&["../outside".into()], &|| false).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_folders_are_reported_until_they_can_be_read_again() {
+        use crate::workspace::Locked;
+        let temp = tempdir().unwrap();
+        fs::create_dir(temp.path().join(".private")).unwrap();
+        fs::write(temp.path().join(".private/secret.rs"), "").unwrap();
+        fs::write(temp.path().join("visible.rs"), "").unwrap();
+        let Some(locked) = Locked::new(&temp.path().join(".private"), 0o000, "secret.rs") else {
+            return;
+        };
+        let mut index = WorkspaceIndex::new(temp.path()).unwrap();
+        index.rebuild(&|| false).unwrap();
+        let search = |index: &WorkspaceIndex, hidden| {
+            let results = index
+                .search_results("ext:rs", hidden, 10, &|| false)
+                .unwrap();
+            (results.matches.len(), results.incomplete)
+        };
+        // A hidden folder cannot hide anything from a search without hidden files.
+        assert_eq!(search(&index, false), (1, false));
+        assert_eq!(search(&index, true), (1, true));
+        index.reconcile(&["visible.rs".into()], &|| false).unwrap();
+        assert_eq!(search(&index, true), (1, true));
+        drop(locked);
+        index.reconcile(&[".private".into()], &|| false).unwrap();
+        assert_eq!(search(&index, true), (2, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_below_an_unreadable_folder_keeps_the_rest_of_the_index() {
+        use crate::workspace::Locked;
+        let temp = tempdir().unwrap();
+        fs::create_dir_all(temp.path().join("outer/inner")).unwrap();
+        fs::write(temp.path().join("outer/inner/a.rs"), "").unwrap();
+        fs::write(temp.path().join("visible.rs"), "").unwrap();
+        let mut index = WorkspaceIndex::new(temp.path()).unwrap();
+        index.rebuild(&|| false).unwrap();
+        let Some(locked) = Locked::new(&temp.path().join("outer"), 0o600, "inner") else {
+            return;
+        };
+        let change: PathBuf = "outer/inner/a.rs".into();
+        index
+            .reconcile(std::slice::from_ref(&change), &|| false)
+            .unwrap();
+        assert_eq!(names(&index, "ext:rs", true), ["visible.rs"]);
+        drop(locked);
+        index.reconcile(&[change], &|| false).unwrap();
+        let results = index.search_results("ext:rs", true, 10, &|| false).unwrap();
+        assert_eq!(results.matches.len(), 2);
+        assert!(!results.incomplete);
     }
 }

@@ -28,6 +28,8 @@ pub struct SearchSummary {
     pub cancelled: bool,
     pub limit_reached: bool,
     pub changed_results: usize,
+    /// True if an unreadable file or folder may have hidden a match.
+    pub incomplete: bool,
 }
 
 struct Process(Child);
@@ -115,6 +117,7 @@ fn search_with_program(
     let mut command = Command::new(program);
     command.args([
         "--no-config",
+        "--no-messages",
         "--line-buffered",
         "--case-sensitive",
         "--color=never",
@@ -144,7 +147,7 @@ fn search_with_program(
         .arg(&root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let child = command
         .spawn()
         .context("content search requires ripgrep (rg) on PATH")?;
@@ -183,10 +186,14 @@ fn search_with_program(
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => {
                     let status = process.0.wait()?;
-                    ensure!(
-                        status.success() || status.code() == Some(1),
-                        "ripgrep could not complete content search (exit {status})"
-                    );
+                    if !status.success() && status.code() != Some(1) {
+                        ensure!(
+                            status.code() == Some(2) && is_silent(&mut process.0),
+                            "ripgrep could not complete content search (exit {status})"
+                        );
+                        check_readable(&root).context("open content search root")?;
+                        summary.incomplete = true;
+                    }
                     break;
                 }
             };
@@ -242,6 +249,24 @@ fn search_with_program(
     drop(rx);
     let _ = reader.join();
     result
+}
+
+/// Exit code 2 covers both a search that failed and one that had to skip some
+/// files. Under `--no-messages` only the first prints anything.
+fn is_silent(process: &mut Child) -> bool {
+    let mut byte = [0u8];
+    process
+        .stderr
+        .take()
+        .is_some_and(|mut stderr| stderr.read(&mut byte).is_ok_and(|read| read == 0))
+}
+
+fn check_readable(root: &Path) -> std::io::Result<()> {
+    if root.is_dir() {
+        std::fs::read_dir(root).map(drop)
+    } else {
+        std::fs::File::open(root).map(drop)
+    }
 }
 
 fn verify_hit(

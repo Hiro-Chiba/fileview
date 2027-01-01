@@ -11,6 +11,7 @@ use super::file::run_search;
 use super::process::{self, Keep};
 use super::{error_result, success_result, ToolCallResult};
 use crate::mcp::security::validate_path;
+use crate::workspace::INCOMPLETE;
 
 #[derive(Debug, Clone, Copy)]
 pub enum SymbolKind {
@@ -190,7 +191,7 @@ pub fn get_references(root: &Path, path: &str, symbol: &str) -> ToolCallResult {
 
     let mut command = Command::new(cmd);
     command.args(&args).current_dir(root);
-    let found = match run_search(&mut command, symbol, MAX_REFERENCES) {
+    let (found, incomplete) = match run_search(&mut command, symbol, MAX_REFERENCES) {
         Ok(found) => found,
         Err(e) => return error_result(&e),
     };
@@ -206,6 +207,9 @@ pub fn get_references(root: &Path, path: &str, symbol: &str) -> ToolCallResult {
     );
     if found.omitted() > 0 {
         result.push_str(&format!("\n... and {} more references", found.omitted()));
+    }
+    if incomplete {
+        result.push_str(&format!("\n{INCOMPLETE}"));
     }
     success_result(result)
 }

@@ -89,9 +89,11 @@ fn search(
 ) -> Result<()> {
     if let Some(literal) = query.strip_prefix("text:") {
         let mut hits = Vec::new();
-        super::content::search(root, literal, hidden, limit, &|| false, &mut |hit| {
-            hits.push(hit)
-        })?;
+        let summary =
+            super::content::search(root, literal, hidden, limit, &|| false, &mut |hit| {
+                hits.push(hit)
+            })?;
+        warn_if(summary.incomplete);
         if json {
             let values: Vec<_> = hits.iter().map(|hit| {
                 let path = hit.path.to_str().context("JSON output cannot represent a non-UTF8 path")?;
@@ -108,7 +110,9 @@ fn search(
     super::query::WorkspaceQuery::parse(query)?;
     let engine = WorkspaceEngine::new(root)?;
     engine.wait_ready(Duration::from_secs(30))?;
-    let matches = engine.search(query, hidden, limit)?;
+    let results = engine.search(query, hidden, limit)?;
+    warn_if(results.incomplete);
+    let matches = results.matches;
     if json {
         let paths: Vec<_> = matches.iter().map(|m| {
             let path = m.path.to_str().context("JSON output cannot represent a non-UTF8 path")?;
@@ -121,4 +125,11 @@ fn search(
         }
     }
     Ok(())
+}
+
+/// The JSON output is a bare array, which has no room for this.
+fn warn_if(incomplete: bool) {
+    if incomplete {
+        eprintln!("Warning: {}", super::INCOMPLETE);
+    }
 }
