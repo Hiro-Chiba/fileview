@@ -123,11 +123,11 @@ Press `Ctrl+P` to open the built-in fuzzy finder:
 | `]` | Next PDF page |
 | `PageUp` / `PageDown` | Page through the preview when it has focus |
 
-SVG files are shown as images, without any text they contain. Markdown files
-are shown rendered when the preview pane is at least 80 columns wide, such as in
-fullscreen preview. Narrower panes show the raw source. Files
-with an extension FileView does not know are previewed as text when their
-content is UTF-8 text, and as a hex dump otherwise.
+SVG files are shown as images, without any text they contain or other files
+they link to. Markdown files are shown rendered when the preview pane is at
+least 80 columns wide, such as in fullscreen preview. Narrower panes show the
+raw source. Files with an extension FileView does not know are previewed as
+text when their content is UTF-8 text, and as a hex dump otherwise.
 
 Text previews load at most 64KiB or 256 lines per window. Existing scroll, page,
 `g`, and `G` controls continue across windows. `G` scans line counts in the

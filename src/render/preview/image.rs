@@ -78,7 +78,8 @@ fn read_svg(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 fn rasterize_svg(data: &[u8]) -> anyhow::Result<DynamicImage> {
     use resvg::{tiny_skia, usvg};
 
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default())?;
+    // `from_data` would also read the local files the SVG links to, whatever their size.
+    let tree = usvg::Tree::from_data_nested(data, &usvg::Options::default())?;
     let size = tree.size();
     let scale = SVG_RASTER_SIZE / size.width().max(size.height());
     let width = (size.width() * scale).round().max(1.0) as u32;
@@ -221,6 +222,26 @@ mod svg_tests {
     #[test]
     fn invalid_svg_is_an_error() {
         assert!(rasterize_svg(b"<svg").is_err());
+    }
+
+    #[test]
+    fn linked_files_are_left_out_while_embedded_svgs_are_drawn() {
+        let pixel_with_image = |href: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+                <image width="8" height="8" href="{href}"/></svg>"#
+            );
+            rasterize_svg(svg.as_bytes()).unwrap().get_pixel(512, 512).0
+        };
+        let blue = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'>\
+            <rect width='8' height='8' fill='blue'/></svg>";
+        let embedded = format!("data:image/svg+xml,{}", blue.replace('<', "&lt;"));
+        assert_eq!(pixel_with_image(&embedded), [0, 0, 255, 255]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let linked = dir.path().join("linked.svg");
+        std::fs::write(&linked, blue).unwrap();
+        assert_eq!(pixel_with_image(linked.to_str().unwrap())[3], 0);
     }
 
     #[test]
