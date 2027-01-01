@@ -198,3 +198,76 @@ fn ripgrep_is_optional_for_path_search_and_required_only_for_contents() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires ripgrep"));
 }
+
+/// Change the mode of a folder in `root`. False when the user may read it
+/// anyway, as root does.
+#[cfg(unix)]
+fn restrict(folder: &std::path::Path, mode: u32) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    folder.join("inside.rs").symlink_metadata().is_err()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_folder_does_not_hide_the_other_results() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = root.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(root.path().join("visible.rs"), "needle").unwrap();
+    std::fs::write(folder.join("inside.rs"), "needle").unwrap();
+    let mut queries = vec!["ext:rs"];
+    if Command::new("rg").arg("--version").output().is_ok() {
+        queries.push("text:needle");
+    }
+    let mut failures = Vec::new();
+    // Mode 400 still lists the names in the folder, but nothing about the files.
+    for mode in [0o000, 0o400] {
+        if !restrict(&folder, mode) {
+            return;
+        }
+        for query in &queries {
+            let output = command(home.path())
+                .arg(query)
+                .arg(root.path())
+                .output()
+                .unwrap();
+            let found = String::from_utf8_lossy(&output.stdout);
+            let warning = String::from_utf8_lossy(&output.stderr);
+            if !output.status.success()
+                || found.lines().count() != 1
+                || !found.contains("visible.rs")
+                || !warning.contains("could not be read")
+            {
+                failures.push(format!("{query} with mode {mode:03o}: {output:?}"));
+            }
+        }
+    }
+    restrict(&folder, 0o700);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_search_root_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("inside.rs"), "needle").unwrap();
+    if !restrict(root.path(), 0o000) {
+        return;
+    }
+    let outputs = ["ext:rs", "text:needle"].map(|query| {
+        command(home.path())
+            .arg(query)
+            .arg(root.path())
+            .output()
+            .unwrap()
+    });
+    restrict(root.path(), 0o700);
+    for output in outputs {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(!output.stderr.is_empty(), "{output:?}");
+    }
+}
