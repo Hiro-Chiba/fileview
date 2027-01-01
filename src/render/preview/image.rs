@@ -79,7 +79,8 @@ fn rasterize_svg(data: &[u8]) -> anyhow::Result<DynamicImage> {
     use resvg::{tiny_skia, usvg};
 
     // `from_data` would also read the local files the SVG links to, whatever their size.
-    let tree = usvg::Tree::from_data_nested(data, &usvg::Options::default())?;
+    let tree =
+        usvg::Tree::from_data_nested(data, &usvg::Options::default(), &usvg::Resolvers::default())?;
     let size = tree.size();
     let scale = SVG_RASTER_SIZE / size.width().max(size.height());
     let width = (size.width() * scale).round().max(1.0) as u32;
