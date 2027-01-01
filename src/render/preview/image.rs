@@ -78,7 +78,7 @@ fn read_svg(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
 fn rasterize_svg(data: &[u8]) -> anyhow::Result<DynamicImage> {
     use resvg::{tiny_skia, usvg};
 
-    let tree = usvg::Tree::from_data(data, &usvg::Options::default())?;
+    let tree = usvg::Tree::from_data(data, &usvg::Options::default(), &usvg::Resolvers::default())?;
     let size = tree.size();
     let scale = SVG_RASTER_SIZE / size.width().max(size.height());
     let width = (size.width() * scale).round().max(1.0) as u32;
@@ -201,6 +201,18 @@ mod svg_tests {
         let image = rasterize_svg(svg).unwrap();
         assert_eq!(image.get_pixel(0, 0).0[3], 0);
         assert_eq!(image.get_pixel(512, 512).0, [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn svg_embedded_as_a_data_url_is_drawn() {
+        // <rect width="8" height="8" fill="#0000ff"/> in an 8x8 SVG.
+        let embedded = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiMwMDAwZmYiLz48L3N2Zz4=";
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">
+            <image width="8" height="8" href="data:image/svg+xml;base64,{embedded}"/></svg>"#
+        );
+        let image = rasterize_svg(svg.as_bytes()).unwrap();
+        assert_eq!(image.get_pixel(512, 512).0, [0, 0, 255, 255]);
     }
 
     #[test]
