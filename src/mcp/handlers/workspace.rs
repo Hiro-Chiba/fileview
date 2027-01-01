@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use super::{error_result, success_result, ToolCallResult};
-use crate::workspace::WorkspaceEngine;
+use crate::workspace::{WorkspaceEngine, INCOMPLETE};
 
 /// Execute a workspace query using the server-owned engine.
 pub fn search(root: &Path, args: &Value, engine: &mut Option<WorkspaceEngine>) -> ToolCallResult {
@@ -57,9 +57,10 @@ fn search_inner(root: &Path, args: &Value, engine: &mut Option<WorkspaceEngine>)
             let path = hit.path.strip_prefix(&root)?.to_str().context("MCP cannot represent a non-UTF8 path")?;
             Ok(json!({"path":path,"line":hit.line_number,"byte_offset":hit.match_offset,"text":hit.snippet}))
         }).collect::<Result<Vec<_>>>()?;
-        return Ok(
+        return Ok(with_note(
             json!({"matches":matches,"limit_reached":summary.limit_reached,"changed_results":summary.changed_results}),
-        );
+            summary.incomplete,
+        ));
     }
     // Validate before starting an index for malformed tool calls.
     crate::workspace::query::WorkspaceQuery::parse(query)?;
@@ -69,8 +70,9 @@ fn search_inner(root: &Path, args: &Value, engine: &mut Option<WorkspaceEngine>)
     }
     let engine = engine.as_ref().context("Workspace engine unavailable")?;
     engine.wait_ready(Duration::from_secs(30))?;
-    let matches = engine.search(query, hidden, limit)?;
-    let paths: Vec<_> = matches
+    let results = engine.search(query, hidden, limit)?;
+    let paths: Vec<_> = results
+        .matches
         .iter()
         .map(|m| {
             let path = m
@@ -84,9 +86,19 @@ fn search_inner(root: &Path, args: &Value, engine: &mut Option<WorkspaceEngine>)
         })
         .collect::<Result<_>>()?;
     let status = engine.status();
-    Ok(
+    Ok(with_note(
         json!({"matches": paths, "indexed_entries": status.entries, "refreshing": status.refreshing, "revision": status.revision, "watching": status.watching, "error": status.error}),
-    )
+        results.incomplete,
+    ))
+}
+
+/// Without this an agent would take the matches for all there are. The field is
+/// left out of complete answers to save tokens.
+fn with_note(mut answer: Value, incomplete: bool) -> Value {
+    if incomplete {
+        answer["incomplete"] = json!(INCOMPLETE);
+    }
+    answer
 }
 
 #[cfg(test)]
@@ -168,6 +180,46 @@ mod tests {
         let result = search_inner(other.path(), &json!({"query":"ext:rs"}), &mut engine).unwrap();
         assert_eq!(result["matches"][0]["path"], "other.rs");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn answers_say_when_unreadable_paths_were_skipped() {
+        use crate::mcp::handlers::{analysis::get_references, file::search_code};
+        use crate::workspace::Locked;
+        let rg = std::process::Command::new("rg").arg("--version").output();
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("inside.rs"), "needle").unwrap();
+        std::fs::write(root.path().join("visible.rs"), "needle").unwrap();
+        let answers = || {
+            let mut answers = vec![
+                search(root.path(), &json!({"query":"ext:rs"}), &mut None),
+                search_code(root.path(), "needle", None),
+                get_references(root.path(), "visible.rs", "needle"),
+            ];
+            if rg.is_ok() {
+                answers.push(search(
+                    root.path(),
+                    &json!({"query":"text:needle"}),
+                    &mut None,
+                ));
+            }
+            answers
+        };
+        for answer in answers() {
+            assert!(!answer.content[0].text.contains(INCOMPLETE), "{answer:?}");
+        }
+        let Some(_locked) = Locked::new(&folder, 0o000, "inside.rs") else {
+            return;
+        };
+        for answer in answers() {
+            assert_eq!(answer.is_error, None, "{answer:?}");
+            assert!(answer.content[0].text.contains("visible.rs"), "{answer:?}");
+            assert!(answer.content[0].text.contains(INCOMPLETE), "{answer:?}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_unrepresentable_paths_without_lossy_aliases() {

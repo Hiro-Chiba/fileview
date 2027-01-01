@@ -452,6 +452,8 @@ pub fn run_app(
                                     state.set_message("Refreshing search…");
                                 } else if !response.status.ready {
                                     state.set_message("Indexing workspace…");
+                                } else if response.incomplete {
+                                    state.set_message(crate::workspace::INCOMPLETE);
                                 } else {
                                     state.set_message(format!(
                                         "Workspace: {} indexed entries",

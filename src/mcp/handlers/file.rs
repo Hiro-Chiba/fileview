@@ -15,6 +15,7 @@ use crate::mcp::security::{
     validate_new_path, validate_path,
 };
 use crate::util::{utf8_prefix, utf8_suffix};
+use crate::workspace::INCOMPLETE;
 
 pub fn list_directory(root: &Path, path: Option<&str>) -> ToolCallResult {
     let target = match path {
@@ -295,7 +296,7 @@ pub fn search_code(root: &Path, pattern: &str, path: Option<&str>) -> ToolCallRe
 
     let mut command = Command::new(cmd);
     command.args(&args).arg(&search_path).current_dir(root);
-    let found = match run_search(&mut command, pattern, MAX_SEARCH_RESULTS) {
+    let (found, incomplete) = match run_search(&mut command, pattern, MAX_SEARCH_RESULTS) {
         Ok(found) => found,
         Err(e) => return error_result(&e),
     };
@@ -316,6 +317,9 @@ pub fn search_code(root: &Path, pattern: &str, path: Option<&str>) -> ToolCallRe
             MAX_SEARCH_RESULTS
         ));
     }
+    if incomplete {
+        result.push_str(&format!("\n{INCOMPLETE}"));
+    }
     success_result(result)
 }
 
@@ -328,12 +332,13 @@ const SEARCH_TIMEOUT: Duration = Duration::from_secs(120);
 const SEARCH_NO_MATCH: i32 = 1;
 
 /// Run `rg` or `grep` and keep the first `limit` matches. The error is the
-/// message for the caller. Matches found before a failure are still returned.
+/// message for the caller. Matches found before a failure are still returned,
+/// together with `true` because others may be missing.
 pub(super) fn run_search(
     command: &mut Command,
     pattern: &str,
     limit: usize,
-) -> Result<Excerpt, String> {
+) -> Result<(Excerpt, bool), String> {
     let pattern = Regex::new(pattern).ok();
     let shorten = move |line: &str| shorten_match(line, pattern.as_ref());
     let finished = process::run(
@@ -348,14 +353,13 @@ pub(super) fn run_search(
             "Search stopped after {} seconds without finishing. Search a smaller path.",
             SEARCH_TIMEOUT.as_secs()
         )),
-        Some(status)
-            if finished.stdout.is_empty()
-                && !status.success()
-                && status.code() != Some(SEARCH_NO_MATCH) =>
-        {
-            Err(format!("Search error: {}", finished.stderr.text().trim()))
+        Some(status) => {
+            let failed = !status.success() && status.code() != Some(SEARCH_NO_MATCH);
+            if failed && finished.stdout.is_empty() {
+                return Err(format!("Search error: {}", finished.stderr.text().trim()));
+            }
+            Ok((finished.stdout, failed))
         }
-        Some(_) => Ok(finished.stdout),
     }
 }
 

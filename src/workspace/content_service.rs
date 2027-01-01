@@ -93,6 +93,7 @@ impl ContentSearch {
                 Ok(summary) if summary.changed_results > 0 => Some(
                     "Some files changed during search; search again for current results".to_owned(),
                 ),
+                Ok(summary) if summary.incomplete => Some(super::INCOMPLETE.to_owned()),
                 Ok(_) => None,
                 Err(error) => Some(error.to_string()),
             };

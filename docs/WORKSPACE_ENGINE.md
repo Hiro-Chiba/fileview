@@ -42,8 +42,11 @@ available, the fallback interval is five seconds. Results are eventually
 consistent, not a filesystem transaction or an immediate read-after-write guarantee.
 A winner that disappears or no longer satisfies its type filter is omitted.
 Concurrent changes can temporarily return fewer than the requested number of
-results until reconciliation. Metadata errors are reported rather than hidden.
-After an indexing error, reconciliation retries at the five-second interval.
+results until reconciliation. Files and folders that cannot be read are skipped,
+and the results say so: Ctrl+P in its status line, `fv search` as a warning on
+stderr, and the MCP search tools in their answer. Only an unreadable workspace
+root fails the search. After an indexing error, reconciliation retries at the
+five-second interval.
 
 The default service uses memory only. The optional library cache remains an
 experimental comparison, and its results are provisional until startup
