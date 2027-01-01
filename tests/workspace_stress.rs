@@ -87,9 +87,12 @@ fn burst_updates_and_concurrent_queries_converge() {
     loop {
         if let Some(result) = engine.poll_search() {
             assert_eq!(result.request_id, latest);
-            assert!(result.error.is_none());
-            if result.matches.len() == 400 {
-                assert!(result.matches.iter().all(|entry| entry.path.is_file()));
+            assert!(result.error.is_none(), "{:?}", result.error);
+            // A result from the middle of the burst can have 400 matches too,
+            // but some of those files are gone by now.
+            if result.matches.len() == 400
+                && result.matches.iter().all(|entry| entry.path.is_file())
+            {
                 break;
             }
         }
